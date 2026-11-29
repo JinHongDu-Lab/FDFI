@@ -10,8 +10,9 @@ It was used to update Figures 1, 2 and 8 to fdfi 0.2.1:
     python rerun_parallel.py merge          # write results/ and the figures
 
 ``benchmark`` runs DFI-OT, DFI-EOT and FDFI; ``--baselines`` runs LOCO and
-CPI. ``runtime`` times OT, EOT and FDFI only; the nLOCO, dLOCO and SHAP
-timings do not call fdfi and are kept from ``results/runtime_results.csv``.
+CPI. ``runtime`` times OT, EOT and FDFI only; the LOCO, CPI, nLOCO, dLOCO
+and SHAP timings do not call fdfi and are kept from
+``results/runtime_results.csv``.
 ``merge`` replaces the rows of every group that was rerun.
 
 Worker processes share one GPU for flow training. The runtime study runs

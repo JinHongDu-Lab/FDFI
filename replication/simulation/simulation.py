@@ -1346,10 +1346,12 @@ def run_experiment(mode: str, results_dir: Path, tables_dir: Path, metadata_dir:
             if "FDFI" in FDFI_FAMILIES:
                 flow_started = time.perf_counter()
                 try:
+                    # A different seed from the evaluation data, so the flow is
+                    # trained on covariates independent of the evaluation sample.
                     X_auxiliary, _, _ = generate_data(
                         n=int(cfg["flow_auxiliary_n"]),
                         rho=float(scenario["rho"]),
-                        seed=seed,
+                        seed=seed + 7,
                         dimension=int(cfg["dimension"]),
                         block_size=int(cfg["block_size"]),
                         active_features=tuple(cfg["active_features"]),
