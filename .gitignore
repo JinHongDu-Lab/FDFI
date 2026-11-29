@@ -214,3 +214,14 @@ GEMINI.md
 
 # Simulation reruns and checkpoints
 replication/simulation/rerun/
+
+# Logs, status files and outputs of local or cluster runs
+logs/
+replication/runs/
+*.status
+
+# Job lists and launch scripts for remote or cluster runs
+cluster/
+jobs*.txt
+rerun_*.sh
+watch.sh
