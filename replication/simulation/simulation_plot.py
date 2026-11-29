@@ -1,4 +1,4 @@
-"""Draw the benchmark figures (Figures 1 and 8) and the runtime figure (Figure 2) from CSVs."""
+"""Draw the benchmark figures (Figures 1 and B.1) and the runtime figure (Figure 2) from CSVs."""
 
 from __future__ import annotations
 

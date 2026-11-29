@@ -1,6 +1,6 @@
-"""Simulation study of Section 3.5 and Appendix B: Figures 1, 2 and 8.
+"""Simulation study of Section 3.5 and Appendix B: Figures 1, 2 and B.1.
 
-Benchmark (Figures 1 and 8, Appendix B.1-B.2): X ~ N(0, I_5 (x) Sigma_rho),
+Benchmark (Figures 1 and B.1, Appendix B.1-B.2): X ~ N(0, I_5 (x) Sigma_rho),
 d = 50; n in {200, ..., 1000} at rho = 0.8 and rho in {0.4, 0.6, 0.8} at
 n = 1000; random forest with 500 trees and min leaf 5; two-fold
 cross-fitting; 50 draws; flow trained for 15,000 steps on 3,000 auxiliary
@@ -10,9 +10,9 @@ Runtime (Figure 2, Appendix B.3): mixture 0.2 N(0, Sigma(0.8)) + 0.8 N(0, Sigma(
 n in {200, ..., 1000}, 16 repetitions, d = 50 (SHAP: d = 10, 100 coalition
 draws), flow trained for 5,000 steps; only method evaluation is timed.
 
-    python run_benchmark.py                      # Figures 1, 2, 8 from results/
+    python run_benchmark.py                      # Figures 1, 2, B.1 from results/
     python run_benchmark.py --rerun              # rerun both studies into rerun/
-    python run_benchmark.py --rerun benchmark    # Figures 1 and 8 only
+    python run_benchmark.py --rerun benchmark    # Figures 1 and B.1 only
     python run_benchmark.py --rerun runtime      # Figure 2 only
     python run_benchmark.py --rerun --seeds 1    # one seed, to check the setup
 """
@@ -74,7 +74,7 @@ def rerun_runtime(results, work, seeds):
 
 def plot(results, figures):
     figures.mkdir(parents=True, exist_ok=True)
-    for version, name in (("cpi", "fig1_benchmark_cpi.pdf"), ("scpi", "fig8_benchmark_scpi.pdf")):
+    for version, name in (("cpi", "fig1_benchmark_cpi.pdf"), ("scpi", "figB1_benchmark_scpi.pdf")):
         summary = results / f"simulation_benchmark_{version}.csv"
         if summary.exists():
             _benchmark_figure(pd.read_csv(summary), version, figures / name)

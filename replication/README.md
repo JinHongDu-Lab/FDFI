@@ -44,7 +44,7 @@ replication/
     └── figures/
         ├── fig1_benchmark_cpi.pdf
         ├── fig2_runtime.pdf
-        └── fig8_benchmark_scpi.pdf
+        └── figB1_benchmark_scpi.pdf
 ```
 
 **Top level**
@@ -80,7 +80,7 @@ replication/
 
 **`simulation/`**
 
-- `run_benchmark.py`: main script. It draws Figures 1, 2 and 8 from the saved
+- `run_benchmark.py`: main script. It draws Figures 1, 2 and B.1 from the saved
   results, or reruns the simulations.
 - `rerun_parallel.py`: reruns the simulations with the same design, seeds and
   inference as `run_benchmark.py --rerun`, but spreads the seeds over parallel
@@ -89,14 +89,14 @@ replication/
   performance measures.
 - `simulation_plot.py`: plotting functions.
 - `results/simulation_benchmark_cpi.csv`, `results/simulation_benchmark_scpi.csv`:
-  benchmark summaries over 50 seeds (Figures 1 and 8), computed with fdfi 0.2.1
+  benchmark summaries over 50 seeds (Figures 1 and B.1), computed with fdfi 0.2.1
   by `rerun_parallel.py`.
 - `results/runtime_results.csv`, `results/runtime_summary.csv`: evaluation
   times over 16 repetitions (Figure 2). The OT, EOT and FDFI times were
   measured with fdfi 0.2.1 on the same machine as the other methods; the times
   of LOCO, CPI, nLOCO, dLOCO and SHAP, which do not call fdfi, are from the
   earlier run.
-- `figures/`: Figures 1, 2 and 8 as reported in the manuscript.
+- `figures/`: Figures 1, 2 and B.1 as reported in the manuscript.
 
 ## 2. Installation
 
@@ -167,19 +167,19 @@ Run the following commands in `simulation/`:
 
 ```bash
 cd simulation
-python run_benchmark.py                     # Figures 1, 2 and 8 from results/
+python run_benchmark.py                     # Figures 1, 2 and B.1 from results/
 python run_benchmark.py --rerun             # rerun both simulations
-python run_benchmark.py --rerun benchmark   # rerun Figures 1 and 8 only
+python run_benchmark.py --rerun benchmark   # rerun Figures 1 and B.1 only
 python run_benchmark.py --rerun runtime     # rerun Figure 2 only
 ```
 
 The commands work as follows.
 
 - `python run_benchmark.py` reads the saved results in `results/` and draws
-  Figures 1, 2 and 8 in `figures/`. This is the quick way to check the
+  Figures 1, 2 and B.1 in `figures/`. This is the quick way to check the
   simulation figures without rerunning the simulations.
 - `python run_benchmark.py --rerun benchmark` repeats the benchmark of
-  Appendix B.1–B.2 with 50 seeds and draws Figures 1 and 8.
+  Appendix B.1–B.2 with 50 seeds and draws Figures 1 and B.1.
 - `python run_benchmark.py --rerun runtime` repeats the runtime study of
   Appendix B.3 with 16 repetitions and draws Figure 2.
 - `python run_benchmark.py --rerun` runs both studies.
@@ -195,10 +195,10 @@ are roughly estimated as follows:
 
 | Command | Reproduces | Approximate time |
 |---|---|---|
-| `python run_benchmark.py` | Figures 1, 2, and 8 from saved results | A few seconds |
-| `python run_benchmark.py --rerun benchmark` | Figures 1 and 8 | About 40 hours |
+| `python run_benchmark.py` | Figures 1, 2, and B.1 from saved results | A few seconds |
+| `python run_benchmark.py --rerun benchmark` | Figures 1 and B.1 | About 40 hours |
 | `python run_benchmark.py --rerun runtime` | Figure 2 | About 50 hours |
-| `python run_benchmark.py --rerun` | Figures 1, 2, and 8 | About 90 hours |
+| `python run_benchmark.py --rerun` | Figures 1, 2, and B.1 | About 90 hours |
 
 ### 3.3 Parallel rerun of the simulations
 
@@ -212,7 +212,7 @@ cd simulation
 python rerun_parallel.py benchmark --workers 50 --threads 4              # DFI-OT, DFI-EOT, FDFI
 python rerun_parallel.py benchmark --baselines --workers 50 --threads 4  # LOCO, CPI
 python rerun_parallel.py runtime    # OT, EOT and FDFI times for Figure 2
-python rerun_parallel.py merge      # update results/ and draw Figures 1, 2 and 8
+python rerun_parallel.py merge      # update results/ and draw Figures 1, 2 and B.1
 ```
 
 - `--workers` sets the number of worker processes and `--threads` the number

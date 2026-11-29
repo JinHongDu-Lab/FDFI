@@ -2,7 +2,7 @@
 
 This script runs the same design, seeds and inference as
 ``run_benchmark.py --rerun``, but splits the 50 seeds over worker processes.
-It was used to update Figures 1, 2 and 8 to fdfi 0.2.1:
+It was used to update Figures 1, 2 and B.1 to fdfi 0.2.1:
 
     python rerun_parallel.py benchmark --workers 50 --threads 4
     python rerun_parallel.py benchmark --baselines --workers 50 --threads 4
