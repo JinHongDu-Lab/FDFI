@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.2.1] - 2026-10-23
+## [0.2.1] - 2026-11-29
 ### Fixed
 - **Gaussian EOT coupling**: ``EOTExplainer`` used the scale
   ``sqrt(1+eps)/(1+eps/2)``, which is not the entropic OT solution. The
