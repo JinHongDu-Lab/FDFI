@@ -93,7 +93,7 @@ replication/
   by `rerun_parallel.py`.
 - `results/runtime_results.csv`, `results/runtime_summary.csv`: evaluation
   times over 16 repetitions (Figure 2). The OT, EOT and FDFI times were
-  measured with fdfi 0.2.1 on the same server as the other methods; the times
+  measured with fdfi 0.2.1 on the same machine as the other methods; the times
   of LOCO, CPI, nLOCO, dLOCO and SHAP, which do not call fdfi, are from the
   earlier run.
 - `figures/`: Figures 1, 2 and 8 as reported in the manuscript.
@@ -132,8 +132,11 @@ Both result classes also provide `to_frame()` for a pandas table.
 
 ## 3. Replication
 
-Rerun results may differ slightly from the reported ones in numerical values
-because of differences in hardware.
+All reported results were computed on one Linux machine with dual Intel Xeon
+Platinum 8580 CPUs (240 logical cores), 1 TB of RAM, and an NVIDIA RTX PRO 6000
+Blackwell Workstation Edition GPU, in the environment of
+`requirements-lock.txt`. Rerun results may differ slightly from the reported
+ones in numerical values because of differences in hardware.
 
 ### 3.1 Case studies (Sections 4 and 5)
 
@@ -151,10 +154,9 @@ values. To use a GPU, set `CUDA_VISIBLE_DEVICES` before running the script.
 All numerical results are printed to the console. The figures are saved in
 `case_study/figures/` and the tables in `case_study/outputs/`.
 
-The case studies were run on a laptop with an Intel Core i7-14650HX CPU.
-Case study 1 (HIV sens50) took about 50 minutes,
-and Case study 2 (CTG) took about 12 minutes,
-for a total of about 1 hour.
+On this machine, Case study 1 (HIV sens50) took about 12 minutes and Case
+study 2 (CTG) about 3 minutes; on a laptop CPU the script takes about one
+hour.
 
 The script reads all data from `case_study/data/` and needs no internet
 connection.
@@ -187,11 +189,9 @@ The commands work as follows.
   are kept per seed count, so a check run does not interfere with a full run.
 - Without a GPU, the flow of FDFI is trained on the CPU, which is much slower.
 
-**Approximate running times.** The simulations were run on a server with dual
-Intel Xeon Platinum 8580 CPUs (240 logical cores), 1 TB of RAM, and an NVIDIA
-RTX PRO 6000 Blackwell Workstation Edition GPU. FDFI flow matching used the GPU,
-while the other methods used the CPUs. The running times are roughly estimated
-as follows:
+**Approximate running times.** On the machine described above, FDFI flow
+matching used the GPU and the other methods used the CPUs. The running times
+are roughly estimated as follows:
 
 | Command | Reproduces | Approximate time |
 |---|---|---|
@@ -226,6 +226,6 @@ python rerun_parallel.py merge      # update results/ and draw Figures 1, 2 and 
   keeps the other rows.
 - Intermediate results are written to `rerun/parallel/`.
 
-On the server described above, with 50 workers of 4 threads, the benchmark took
+On the machine described above, with 50 workers of 4 threads, the benchmark took
 about 3.5 hours for DFI-OT, DFI-EOT and FDFI and about 45 minutes for LOCO and
 CPI. The runtime step took about 3 hours.
