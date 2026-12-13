@@ -94,7 +94,8 @@ class TestMonteCarloCorrections:
     """Null latent features score zero although eta is a Monte Carlo average."""
 
     @pytest.fixture(scope="class")
-    def data(self):
+    @classmethod
+    def data(cls):
         rng = np.random.default_rng(0)
         X = rng.standard_normal((4000, 3))
         y = X[:, 0] + rng.standard_normal(X.shape[0])

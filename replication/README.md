@@ -100,13 +100,13 @@ replication/
 
 ## 2. Installation
 
-The results were obtained with Python 3.10.19. Run the following commands in
+The replication environment uses Python 3.13.18. Run the following commands in
 this folder.
 
-With pip (requires an existing Python 3.10 installation):
+With pip (requires an existing Python 3.13 installation):
 
 ```bash
-python3.10 -m venv .venv            # Windows: py -3.10 -m venv .venv
+python3.13 -m venv .venv            # Windows: py -3.13 -m venv .venv
 source .venv/bin/activate           # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```

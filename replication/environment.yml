@@ -3,7 +3,7 @@ channels:
   - conda-forge
 dependencies:
   # ===== Python =====
-  - python=3.10.19
+  - python=3.13.18
   - pip
 
   - pip:

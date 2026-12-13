@@ -39,6 +39,12 @@
 - The replication README states that the simulated covariates, drawn with
   NumPy's ``multivariate_normal``, are reproduced exactly on Linux x86-64 (the
   platform of the reported results) and differ on other platforms.
+- The replication environment uses Python 3.13.18 instead of 3.10.19, with
+  the same versions of all other packages.
+
+### Supported Python versions
+- fdfi requires Python 3.10 or later (Python 3.8 and 3.9 have reached end of
+  life); the tests run on Python 3.10 to 3.14.
 
 ## [0.2.1] - 2026-11-29
 ### Fixed

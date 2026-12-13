@@ -5,9 +5,9 @@ FDFI Documentation
    :target: https://opensource.org/licenses/MIT
    :alt: License: MIT
 
-.. image:: https://img.shields.io/badge/python-3.8+-blue.svg
+.. image:: https://img.shields.io/badge/python-3.10+-blue.svg
    :target: https://www.python.org/downloads/
-   :alt: Python 3.8+
+   :alt: Python 3.10+
 
 **FDFI** (Flow-Disentangled Feature Importance) is a Python library for computing
 feature importance using disentangled methods, inspired by SHAP. This package

@@ -1,7 +1,7 @@
 # FDFI - Flow-Disentangled Feature Importance
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![PyPI](https://img.shields.io/pypi/v/fdfi?label=pypi&color=orange)](https://pypi.org/project/fdfi)
 [![PyPI Downloads](https://static.pepy.tech/personalized-badge/fdfi?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=BRIGHTGREEN&left_text=downloads)](https://pepy.tech/projects/fdfi)
 [![Documentation](https://readthedocs.org/projects/fdfi/badge/?version=latest)](https://fdfi.readthedocs.io/en/latest/)
@@ -312,7 +312,7 @@ If you use FDFI in your research, please cite:
   title={FDFI: Python Library for Disentangled Feature Importance},
   author={FDFI Team},
   year={2026},
-  url={https://github.com/jinhongdu-lab/FDFI}
+  url={https://pypi.org/project/fdfi/}
 }
 
 @article{du2025disentangled,
