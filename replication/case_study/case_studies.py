@@ -19,7 +19,6 @@ import os
 os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
 
 import time
-import warnings
 from pathlib import Path
 
 import platform
@@ -48,8 +47,6 @@ from fdfi.plots import (
     confidence_interval_plot,
     summary_plot,
 )
-
-warnings.filterwarnings("ignore")
 
 # Software versions
 print(f"fdfi {fdfi.__version__}")

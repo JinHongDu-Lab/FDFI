@@ -13,6 +13,8 @@ from fdfi.explainers import (
     Crossfitting,
 )
 
+from fdfi.inference import _gap_margin
+
 HAS_TORCH = importlib.util.find_spec("torch") is not None
 
 
@@ -255,8 +257,8 @@ class TestEOTExplainer:
         assert np.all(ci.get_ci_lower()[:10] > 0)
         assert ci.get_score() is not None
 
-    def test_margin_method_auto_uses_gap_for_small_d(self):
-        """auto margin should use gap method when d < 30."""
+    def test_margin_method_auto_rule(self):
+        """auto: m = 0 below 10 units, gap below 30, mixture otherwise."""
         X_train, _ = generate_exp3_data(n=90, seed=30)
         X_test, _ = generate_exp3_data(n=40, seed=31)
         explainer = EOTExplainer(exp3_model, X_train, nsamples=5, random_state=0)
@@ -275,8 +277,16 @@ class TestEOTExplainer:
         exp_s = EOTExplainer(model_s, X_s, nsamples=5, random_state=0)
         exp_s(X_st)
         ci_s = exp_s.conf_int(alpha=0.05, target="X", alternative="greater")
-        assert ci_s.get_margin_method() == "gap"
-        assert ci_s.get_margin() >= 0
+        assert ci_s.get_margin_method() == "fixed"
+        assert ci_s.get_margin() == 0.0
+        assert "automatic rule with fewer than 10 units" in repr(ci_s)
+
+        X_m = rng.standard_normal((60, 15))
+        exp_m = EOTExplainer(model_s, X_m, nsamples=5, random_state=0)
+        exp_m(rng.standard_normal((30, 15)))
+        ci_m = exp_m.conf_int(alpha=0.05, target="X", alternative="greater")
+        assert ci_m.get_margin_method() == "gap"
+        assert ci_m.get_margin() >= 0
 
     def test_margin_method_fixed(self):
         """fixed margin should use the provided value."""
@@ -307,9 +317,9 @@ class TestEOTExplainer:
     def test_gap_margin_with_mixed_sign_null_scores(self):
         """Null scores of either sign stay in the lower cluster."""
         phi = np.array([3.67, 1.27, 2.38, 0.347, 1.01, -0.0031, -0.0041, 0.0047, 0.0008, -0.0056])
-        assert Explainer._gap_margin(phi) == pytest.approx(0.0047)
-        assert Explainer._gap_margin(np.array([-0.01, -0.002, 0.5, 1.0])) == 0.0
-        assert Explainer._gap_margin(np.array([0.001, 0.002, 0.5, 1.0])) == pytest.approx(0.002)
+        assert _gap_margin(phi) == pytest.approx(0.0047)
+        assert _gap_margin(np.array([-0.01, -0.002, 0.5, 1.0])) == 0.0
+        assert _gap_margin(np.array([0.001, 0.002, 0.5, 1.0])) == pytest.approx(0.002)
 
     def test_diagnostics_populated(self):
         X_train, _ = generate_exp3_data(n=90, seed=13)

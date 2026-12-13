@@ -126,7 +126,7 @@ diagnostics_plot(explainer.diagnostics, feature_names=feature_names, show=False)
 By default, `conf_int()` uses:
 
 - `var_floor_method="mixture"`
-- `margin_method="auto"`: the gap rule is used for fewer than 30 units; otherwise, the mixture rule is used.
+- `margin_method="auto"`: the margin is 0 for fewer than 10 units, the gap rule is used for fewer than 30 units, and the mixture rule otherwise. A margin chosen from the estimates is exploratory; the summary table states the null hypothesis and the margin it tests against.
 - `threshold_null=True`: used for group-level inference.
 
 This improves stability for weak effects and avoids ad hoc thresholding in many use cases.

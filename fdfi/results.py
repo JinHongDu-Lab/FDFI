@@ -279,8 +279,39 @@ class ConfIntResults(_ResultBase):
         return self._data["margin"]
 
     def get_margin_method(self) -> str:
-        """Return the method used to select the margin."""
+        """Return the rule that set the margin ('fixed', 'gap' or 'mixture')."""
         return self._data["margin_method"]
+
+    def get_margin_units(self) -> np.ndarray:
+        """Return indices of the units whose estimate equals the margin.
+
+        Under the gap rule the margin is the estimate of one unit, whose
+        z-statistic is therefore 0; the array is empty for other rules.
+        """
+        return self._data["margin_units"]
+
+    def _null_hypothesis(self) -> Tuple[str, str]:
+        """Return the null hypothesis line and the decision rule line."""
+        margin = float(self.get_margin())
+        method = self.get_margin_method()
+        if method != "fixed":
+            how = f"{method} rule, chosen from the estimates"
+        elif self._data.get("margin_auto"):
+            how = "fixed at 0 by the automatic rule with fewer than 10 units"
+        else:
+            how = "fixed"
+        m_str = "0" if margin == 0 else f"{margin:.4f}"
+        h0 = "phi >= m" if self.get_alternative() == "less" else "phi <= m"
+        if self.get_multitest_method():
+            rule = (
+                "A unit is significant when its adjusted p-value is below "
+                f"{self.alpha}."
+            )
+        elif self.get_alternative() == "less":
+            rule = "A unit is significant when its upper bound is below m."
+        else:
+            rule = "A unit is significant when its lower bound exceeds m."
+        return f"H0: {h0}, m = {m_str} ({how})", rule
 
     def get_alternative(self) -> str:
         """Return the alternative hypothesis."""
@@ -303,7 +334,11 @@ class ConfIntResults(_ResultBase):
         return [names[i] for i in np.flatnonzero(np.asarray(self.get_reject_null()))]
 
     def to_frame(self, feature_names: Optional[Sequence[str]] = None):
-        """Return the inference table as a :class:`pandas.DataFrame`."""
+        """Return the inference table as a :class:`pandas.DataFrame`.
+
+        The ``margin`` column repeats the margin ``m`` that every p-value
+        and ``reject_null`` decision is tested against.
+        """
         pd = _require_pandas()
         names = self.names if feature_names is None else list(feature_names)
         if len(names) != len(self.get_score()):
@@ -313,6 +348,7 @@ class ConfIntResults(_ResultBase):
             "se": self.get_se(),
             "ci_lower": self.get_ci_lower(),
             "ci_upper": self.get_ci_upper(),
+            "margin": np.full(len(self.get_score()), float(self.get_margin())),
             "zscore": self.get_zscore(),
             "pvalue": self.get_pvalue(),
         }
@@ -337,15 +373,12 @@ class ConfIntResults(_ResultBase):
             lines = [f"ConfIntResults ({', '.join(m for m in meta if m)})"]
             lines.append(self._repr_getters())
             lines.append(f"  Units: {n_units} {unit} | significant: {n_sig}")
-            margin = self.get_margin()
-            margin_method = self.get_margin_method()
-            margin_str = f"{float(margin):.4f}"
-            if margin_method:
-                margin_str += f" ({margin_method})"
+            null, rule = self._null_hypothesis()
             lines.append(
-                f"  Practical margin: {margin_str} | multiple testing: "
+                f"  {null} | multiple testing: "
                 f"{self.get_multitest_method() or 'none'}"
             )
+            lines.append(f"  {rule}")
             lines.append(
                 "  Use .to_frame() for the full table, .significant() for the "
                 "significant units, or explainer.summary() for a formatted report."

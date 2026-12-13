@@ -8,6 +8,7 @@ the source code docstrings.
    :maxdepth: 2
 
    explainers
+   inference
    plots
    utils
 
@@ -21,6 +22,10 @@ FDFI provides the following main modules:
    ``Explainer`` class, optimal transport-based explainers (``OTExplainer``,
    ``EOTExplainer``), flow-based DFI (``FlowExplainer``), and cross-fitted
    inference (``Crossfitting``).
+
+**Inference** (:mod:`fdfi.inference`)
+   Wald intervals and tests used by ``conf_int()``, and ``conf_int`` for
+   per-observation contributions computed outside an explainer.
 
 **Plotting** (:mod:`fdfi.plots`)
    Visualization functions for feature importance including summary plots, 

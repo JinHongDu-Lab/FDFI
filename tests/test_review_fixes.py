@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from fdfi.explainers import Crossfitting, EOTExplainer, OTExplainer
-from fdfi.explainers.base import Explainer
+from fdfi.inference import _gap_margin
 from fdfi.results import ConfIntResults
 
 
@@ -54,7 +54,7 @@ def test_single_observation_has_no_standard_error():
 
 
 def test_gap_margin_ignores_nan_scores():
-    margin = Explainer._gap_margin(np.array([np.nan, 0.001, 0.002, 1.0]))
+    margin = _gap_margin(np.array([np.nan, 0.001, 0.002, 1.0]))
     assert margin == pytest.approx(0.002)
 
 

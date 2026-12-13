@@ -9,11 +9,8 @@ diagnostics logic used by all Explainer subclasses.
 import numpy as np
 from typing import Optional, Union, Callable, Any, Tuple
 from scipy import stats
-from ..utils import (
-    TwoComponentMixture,
-    compute_latent_independence,
-    compute_mmd,
-)
+from ..utils import compute_latent_independence, compute_mmd
+from ..inference import group_scores, wald_inference
 from ..losses import brier, resolve_loss, squared_error
 from ..results import ConfIntResults, ExplanationResults
 
@@ -81,9 +78,6 @@ class Explainer:
         self.kwargs = kwargs
         self._last_results = None
         self._last_n = None
-        self._var_floor_mixture = None
-        self._margin_mixture = None
-        self._var_floor_value = None
         self.ueifs_X = None
         self.ueifs_Z = None
         self.verbose = kwargs.get("verbose", False)
@@ -383,33 +377,6 @@ class Explainer:
         return loss(ref, m) - base
 
 
-    def _adjust_se(
-        self,
-        se_raw: np.ndarray,
-        var_floor_c: float = 0.1,
-        var_floor_method: str = "mixture",
-        var_floor_quantile: float = 0.95,
-    ) -> np.ndarray:
-        if self._last_n is None:
-            return se_raw
-
-        if var_floor_method == "mixture":
-            self._var_floor_mixture = TwoComponentMixture().fit(
-                se_raw[np.isfinite(se_raw)]
-            )
-            floor = self._var_floor_mixture.quantile(var_floor_quantile, "smaller")
-            self._var_floor_value = floor
-        else:
-            if var_floor_c <= 0:
-                return se_raw
-            floor = var_floor_c / np.sqrt(self._last_n)
-            self._var_floor_value = floor
-
-        return np.sqrt(se_raw**2 + floor**2)
-
-    # Minimum number of features for which GMM-based margin is reliable.
-    _MARGIN_GMM_MIN_D = 30
-
     def conf_int(
         self,
         alpha: float = 0.05,
@@ -455,17 +422,30 @@ class Explainer:
         var_floor_quantile : float, default=0.95
             Quantile for the 'mixture' variance floor method.
         margin : float, default=0.0
-            Hypothesized margin for null hypothesis.
+            Margin ``m`` of the null hypothesis ``H0: phi <= m`` when
+            ``margin_method='fixed'``.
         margin_method : str, default='auto'
-            Method to estimate the margin ('auto', 'mixture', 'gap', or 'fixed').
+            How ``m`` is set: 'fixed' uses ``margin``; 'gap' and 'mixture'
+            choose it from the estimates (the top of the cluster of small
+            estimates, by the largest log-scale gap or a two-component
+            mixture); 'auto' uses ``m = 0`` with fewer than 10 units, 'gap'
+            with fewer than 30 and 'mixture' otherwise. Importance is a
+            quadratic functional, so Wald inference is not valid near zero;
+            testing a practical null ``phi <= m`` makes it conservative there.
+            A margin chosen from the estimates is exploratory: the intervals
+            and p-values do not account for its selection, and under the gap
+            rule the unit whose estimate equals ``m`` has z-statistic 0
+            (``get_margin_units()``). Prespecify ``m`` for confirmatory use.
         margin_quantile : float, default=0.95
             Quantile for the 'mixture' margin method.
         alternative : str, default='two-sided'
             Interval type ('two-sided', 'greater', or 'less'). With
             'two-sided' and 'greater', a unit is significant when its interval
-            lies above ``margin``, testing ``H0: phi <= margin``; the
-            two-sided p-value is ``min(1, 2 * P(Z > zscore))``. With 'less',
-            it is significant when its interval lies below ``margin``.
+            lies above ``m``, testing ``H0: phi <= m``; the two-sided p-value
+            is ``min(1, 2 * P(Z > zscore))``, which is below ``alpha`` exactly
+            when the two-sided interval lies above ``m``. With 'less', it is
+            significant when its interval lies below ``m``. The intervals are
+            for ``phi``; compare them with ``m``, not with 0.
         verbose : bool, default=False
             Whether to print debug information.
 
@@ -484,8 +464,11 @@ class Explainer:
             - ``'ci_upper'``: upper confidence interval bound.
             - ``'reject_null'``: boolean array, True where null is rejected.
             - ``'pvalue'``: p-value for the test described under ``alternative``.
-            - ``'margin'``: null hypothesis margin used.
-            - ``'margin_method'``: method used to select the margin.
+            - ``'margin'``: null hypothesis margin ``m`` used.
+            - ``'margin_method'``: rule that set it ('fixed', 'gap' or
+              'mixture').
+            - ``'margin_units'``: indices of the units whose estimate equals
+              ``m`` under the gap rule (empty otherwise).
             - ``'alternative'``: alternative hypothesis string.
 
             Additional fields available when applicable:
@@ -495,16 +478,11 @@ class Explainer:
               ``multitest_method`` is provided).
         """
         if groups is not None:
-            if target == "Z":
-                ueifs = self.ueifs_Z
-            else:
-                ueifs = self.ueifs_X
-
+            ueifs = self.ueifs_Z if target == "Z" else self.ueifs_X
             if ueifs is None:
                 raise ValueError(
                     "Per-sample UEIFs not available. Run the explainer first."
                 )
-
             n = ueifs.shape[0]
             if n < 2:
                 raise ValueError(
@@ -513,229 +491,38 @@ class Explainer:
             # Crossfitting scales its standard errors by sqrt(n (K-1)/K);
             # group standard errors use the same scale as feature ones.
             root_n = getattr(self, "_group_root_n", None) or np.sqrt(n)
-            d = ueifs.shape[1]
-            group_dict = self._normalize_groups(groups, d)
-
-            group_names = []
-            phi_hat_list = []
-            se_raw_list = []
-
-            for name, indices in group_dict.items():
-                ueifs_g = ueifs[:, indices].copy()
-                if threshold_null:
-                    feature_means = ueifs_g.mean(axis=0)
-                    ueifs_g[:, feature_means < 0] = 0
-                grouped_ueifs = ueifs_g.sum(axis=1)
-
-                phi_hat_list.append(grouped_ueifs.mean())
-                # Standard error of the mean
-                se_raw_list.append(grouped_ueifs.std(ddof=1) / root_n)
-                group_names.append(name)
-
-            phi_hat = np.array(phi_hat_list)
-            se_raw = np.array(se_raw_list)
-            self._last_n = n
+            names, phi_hat, se_raw = group_scores(
+                ueifs, groups, threshold_null, root_n
+            )
         else:
             if self._last_results is None:
                 raise ValueError("Run the explainer first to compute scores.")
-            if (getattr(self, "_last_n", None) or 0) < 2:
+            n = getattr(self, "_last_n", None) or 0
+            if n < 2:
                 raise ValueError(
                     "conf_int() needs at least two explained observations."
                 )
+            names = None
+            phi_hat = self._last_results["phi_Z" if target == "Z" else "phi_X"]
+            se_raw = self._last_results["se_Z" if target == "Z" else "se_X"]
 
-            if target == "Z":
-                phi_hat = self._last_results["phi_Z"]
-                se_raw = self._last_results["se_Z"]
-            else:
-                phi_hat = self._last_results["phi_X"]
-                se_raw = self._last_results["se_X"]
-
-        se_adj = self._adjust_se(
+        return wald_inference(
+            phi_hat,
             se_raw,
+            n,
+            alpha=alpha,
+            groups=names,
+            multitest_method=multitest_method,
             var_floor_c=var_floor_c,
             var_floor_method=var_floor_method,
             var_floor_quantile=var_floor_quantile,
+            margin=margin,
+            margin_method=margin_method,
+            margin_quantile=margin_quantile,
+            alternative=alternative,
+            target=target,
+            verbose=verbose,
         )
-
-        d = len(phi_hat)
-        margin, margin_method_used = self._compute_margin(
-            phi_hat,
-            margin,
-            margin_method,
-            margin_quantile,
-            d,
-            verbose,
-        )
-
-        with np.errstate(divide="ignore", invalid="ignore"):
-            if alternative == "greater":
-                z = stats.norm.ppf(1 - alpha)
-                ci_lower = phi_hat - z * se_adj
-                ci_upper = np.full_like(phi_hat, np.inf)
-                reject_null = ci_lower > margin
-                z_scores = (phi_hat - margin) / se_adj
-                pvalues = 1 - stats.norm.cdf(z_scores)
-            elif alternative == "less":
-                z = stats.norm.ppf(1 - alpha)
-                ci_lower = np.full_like(phi_hat, -np.inf)
-                ci_upper = phi_hat + z * se_adj
-                reject_null = ci_upper < margin
-                z_scores = (phi_hat - margin) / se_adj
-                pvalues = stats.norm.cdf(z_scores)
-            elif alternative == "two-sided":
-                z = stats.norm.ppf(1 - alpha / 2)
-                ci_lower = phi_hat - z * se_adj
-                ci_upper = phi_hat + z * se_adj
-                # Importance below the margin is practically null, so only an
-                # interval above the margin rejects H0: phi <= margin.
-                reject_null = ci_lower > margin
-                z_scores = (phi_hat - margin) / se_adj
-                pvalues = np.minimum(2 * stats.norm.sf(z_scores), 1.0)
-            else:
-                raise ValueError(
-                    "alternative must be 'greater', 'less', or 'two-sided'"
-                )
-
-            pvalues = np.where(np.isfinite(pvalues), pvalues, 1.0)
-
-        # Signed z-score: (score - margin) / se  (always signed, regardless of alternative)
-        signed_z = (phi_hat - margin) / se_adj
-        signed_z = np.where(np.isfinite(signed_z), signed_z, 0.0)
-
-        # Ranking: rank 1 = highest z-score (most important).
-        # Use a stable descending sort so tied z-scores receive a deterministic,
-        # reproducible order based on their original position.
-        _order = np.argsort(-signed_z, kind="stable")
-        ranking = np.empty(len(signed_z), dtype=int)
-        ranking[_order] = np.arange(1, len(signed_z) + 1)
-
-        out = {
-            "score": phi_hat,
-            "se": se_adj,
-            "zscore": signed_z,
-            "ranking": ranking,
-            "ci_lower": ci_lower,
-            "ci_upper": ci_upper,
-            "reject_null": reject_null,
-            "pvalue": pvalues,
-            "margin": margin,
-            "margin_method": margin_method_used,
-            "alternative": alternative,
-        }
-
-        if multitest_method is not None:
-            try:
-                from statsmodels.stats.multitest import multipletests
-            except ImportError as exc:
-                raise ImportError(
-                    "Multiple testing correction requires statsmodels. "
-                    "Install it with `pip install statsmodels`."
-                ) from exc
-
-            reject, pvals_corrected, _, _ = multipletests(
-                pvalues, alpha=alpha, method=multitest_method
-            )
-            out["reject_null"] = reject
-            out["pvalue_adj"] = pvals_corrected
-            out["multitest_method"] = multitest_method
-
-        if groups is not None:
-            out["groups"] = group_names
-        return ConfIntResults(out, alpha=alpha, target=target)
-
-    # ------------------------------------------------------------------
-    # Margin estimation helpers
-    # ------------------------------------------------------------------
-
-    def _compute_margin(
-        self,
-        phi_hat: np.ndarray,
-        margin: float,
-        margin_method: str,
-        margin_quantile: float,
-        d: int,
-        verbose: bool,
-    ) -> tuple:
-        """Return (margin_value, method_used_string)."""
-
-        if margin_method == "fixed":
-            self._margin_mixture = None
-            if verbose:
-                print(f"[margin] method=fixed, margin={margin:.4f}")
-            return margin, "fixed"
-
-        if margin_method == "auto":
-            if d < self._MARGIN_GMM_MIN_D:
-                method = "gap"
-                reason = f"d={d} < {self._MARGIN_GMM_MIN_D}"
-            else:
-                method = "mixture"
-                reason = f"d={d} >= {self._MARGIN_GMM_MIN_D}"
-            if verbose:
-                print(f"[margin] method=auto → {method} ({reason})")
-        else:
-            method = margin_method
-
-        if method == "gap":
-            margin = self._gap_margin(phi_hat, verbose)
-            self._margin_mixture = None
-            return margin, "gap"
-        elif method == "mixture":
-            self._margin_mixture = TwoComponentMixture().fit(
-                phi_hat[np.isfinite(phi_hat)]
-            )
-            margin = max(
-                self._margin_mixture.quantile(margin_quantile, "smaller"), 0
-            )
-            if verbose:
-                print(
-                    f"[margin] mixture: means={self._margin_mixture.means_.round(4)}, "
-                    f"weights={self._margin_mixture.weights_.round(3)}, "
-                    f"margin={margin:.4f}"
-                )
-            return margin, "mixture"
-        else:
-            raise ValueError(
-                f"margin_method must be 'auto', 'mixture', 'gap', or 'fixed', "
-                f"got '{margin_method}'"
-            )
-
-    @staticmethod
-    def _gap_margin(phi_hat: np.ndarray, verbose: bool = False) -> float:
-        """Largest-gap margin: cluster null vs signal by the biggest
-        multiplicative jump (log-scale gap).
-
-        Uses log-transformed phi values so that a jump from 0.03 → 0.57
-        (~19×) dominates over a jump from 3.6 → 6.2 (~1.7×).
-        The margin is set to the value at the top of the lower cluster, and at
-        least zero, as for the mixture rule (null scores estimate zero and can
-        be negative).
-        """
-        # NaN scores (e.g. a constant feature) cannot be ranked; ignore them.
-        vals = np.sort(np.asarray(phi_hat, dtype=float)[np.isfinite(phi_hat)])
-        if len(vals) < 2:
-            return 0.0
-        # Work in log-space above a floor.  A negative score is pure noise, so
-        # its magnitude sets the floor and scores within it share one level;
-        # otherwise a small fraction of the smallest positive score handles zeros.
-        if vals[0] < 0:
-            floor = -vals[0]
-        elif np.any(vals > 0):
-            floor = max(vals[vals > 0].min() * 1e-2, 1e-12)
-        else:
-            floor = 1e-12
-        log_vals = np.log(np.maximum(vals, floor))
-        log_gaps = np.diff(log_vals)
-        k = int(np.argmax(log_gaps))      # index of the lower-side element
-        margin = max(float(vals[k]), 0.0)  # top of the null cluster
-        if verbose:
-            print(
-                f"[margin] gap: sorted phi range [{vals[0]:.4f}, {vals[-1]:.4f}], "
-                f"largest log-gap between rank {k} ({vals[k]:.4f}) and {k+1} "
-                f"({vals[k+1]:.4f}), ratio={np.exp(log_gaps[k]):.1f}x, "
-                f"margin={margin:.4f}"
-            )
-        return margin
 
     def summary(
         self, alpha: float = 0.05, print_output: bool = True, **kwargs
@@ -803,24 +590,6 @@ class Explainer:
     # Group importance
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _normalize_groups(groups, d: int) -> dict:
-        """Normalize group input to ``{group_name: ndarray of feature indices}``."""
-        if isinstance(groups, dict):
-            return {k: np.asarray(v, dtype=int) for k, v in groups.items()}
-        if isinstance(groups, np.ndarray) and groups.ndim == 1:
-            unique_labels = np.unique(groups)
-            return {label: np.where(groups == label)[0] for label in unique_labels}
-        # pandas DataFrame (binary indicator matrix, features × groups)
-        if hasattr(groups, "iloc"):
-            return {
-                col: np.where(groups[col].values > 0)[0]
-                for col in groups.columns
-            }
-        raise TypeError(
-            f"groups must be dict, 1D array, or DataFrame, got {type(groups)}"
-        )
-
     def group_importance(
         self,
         groups: Union[dict, np.ndarray, Any],
@@ -886,68 +655,59 @@ class Explainer:
 
 
     def _format_summary(self, results: ConfIntResults, alpha: float) -> str:
-        lines = []
-        lines.append("=" * 78)
-        lines.append("Feature Importance Results")
-        lines.append("=" * 78)
+        multitest_method = results.get_multitest_method()
+        pvalues = (
+            results.get_pvalue_adj() if multitest_method else results.get_pvalue()
+        )
+        marked = set(np.asarray(results.get_margin_units()).tolist())
+        names = [
+            f"{name} (m)" if i in marked else str(name)
+            for i, name in enumerate(results.names)
+        ]
+        unit_label = "Group" if results.get_groups() is not None else "Feature"
+        w = max([len(unit_label)] + [len(name) for name in names])
+        pval_label = "Adj P-val" if multitest_method else "P-value"
+        header = (
+            f"{unit_label:<{w}} {'Estimate':>9} {'Std Err':>9} {'CI Lower':>9} "
+            f"{'CI Upper':>9} {'z':>7} {pval_label:>9} {'Sig':>4}"
+        )
+        width = max(len(header), 60)
+        null, rule = results._null_hypothesis()
+
+        lines = ["=" * width, "Feature Importance Results", "=" * width]
         lines.append(f"Method: {self.__class__.__name__}")
         lines.append(f"Number of units: {len(results.get_score())}")
         lines.append(f"Significance level: {alpha}")
         lines.append(f"Alternative: {results.get_alternative()}")
-        
-        multitest_method = results.get_multitest_method()
         if multitest_method:
             lines.append(f"Multiple testing: {multitest_method}")
-            
-        margin_method_str = results.get_margin_method()
-        if margin_method_str:
-            lines.append(f"Margin method: {margin_method_str}")
-        if results.get_margin() > 0:
-            lines.append(f"Practical margin: {results.get_margin():.4f}")
-        lines.append("-" * 78)
+        lines += [null, rule, "-" * width, header, "-" * width]
 
-        has_groups = results.get_groups() is not None
-        unit_label = "Group" if has_groups else "Feature"
-        pval_label = "Adj P-val" if multitest_method else "P-value"
-        header = (
-            f"{unit_label:>15} {'Estimate':>10} {'Std Err':>10} "
-            f"{'CI Lower':>10} {'CI Upper':>10} {pval_label:>10} {'Sig':>5}"
-        )
-        lines.append(header)
-        lines.append("-" * 78)
+        def bound(value: float) -> str:
+            return f"{value:>9.4f}" if np.isfinite(value) else f"{value:>9}"
 
-        has_pvalue_adj = results.get_pvalue_adj() is not None
-        for i in range(len(results.get_score())):
-            ci_lower = results.get_ci_lower()[i]
-            ci_upper = results.get_ci_upper()[i]
-            ci_upper_str = (
-                f"{ci_upper:>10.4f}" if np.isfinite(ci_upper) else f"{'inf':>10}"
-            )
-            ci_lower_str = (
-                f"{ci_lower:>10.4f}" if np.isfinite(ci_lower) else f"{'-inf':>10}"
-            )
-            
-            pval = results.get_pvalue_adj()[i] if has_pvalue_adj else results.get_pvalue()[i]
+        for i, name in enumerate(names):
+            pval = pvalues[i]
             sig = (
                 "***"
                 if pval < 0.01
                 else ("**" if pval < 0.05 else ("*" if pval < 0.1 else ""))
             )
-            name = str(results.get_groups()[i]) if has_groups else str(i)
-            row = (
-                f"{name:>15} {results.get_score()[i]:>10.4f} "
-                f"{results.get_se()[i]:>10.4f} {ci_lower_str} {ci_upper_str} "
-                f"{pval:>10.4f} {sig:>5}"
+            lines.append(
+                f"{name:<{w}} {results.get_score()[i]:>9.4f} "
+                f"{results.get_se()[i]:>9.4f} {bound(results.get_ci_lower()[i])} "
+                f"{bound(results.get_ci_upper()[i])} "
+                f"{results.get_zscore()[i]:>7.2f} {pval:>9.4f} {sig:>4}"
             )
-            lines.append(row)
 
-        lines.append("=" * 78)
+        lines.append("=" * width)
         n_sig = np.sum(results.get_reject_null())
         lines.append(f"Significant units: {n_sig} / {len(results.get_score())}")
+        if marked:
+            lines.append("(m) The estimate of this unit is m, so its z is 0.")
         lines.append("---")
         lines.append("Signif. codes:  0 '***' 0.01 '**' 0.05 '*' 0.1 ' ' 1")
-        lines.append("=" * 78)
-
+        lines.append("=" * width)
         return "\n".join(lines)
 
     def _log(self, message: str, level: str = "INFO") -> None:

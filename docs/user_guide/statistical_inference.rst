@@ -69,15 +69,17 @@ and is especially useful when the number of features is large.
 The Margin Parameter
 --------------------
 
-By default, ``conf_int()`` tests the null hypothesis ``phi_j = 0``.  A
-positive ``margin`` shifts the null to ``phi_j = margin``, testing whether
-feature importance is *practically significant* (not merely nonzero):
+``conf_int()`` tests the null hypothesis ``H0: phi_j <= m`` for a margin
+``m >= 0``. Feature importance is a quadratic functional, so at
+``phi_j = 0`` its influence function degenerates and Wald intervals are not
+valid near zero. Testing a small practical null ``phi_j <= m``, like the
+variance floor, makes the inference conservative there.
 
-.. code-block:: python
-
-   ci = explainer.conf_int(alpha=0.05, margin=0.05)
-
-Three margin strategies are available:
+The intervals are for ``phi_j`` itself: a unit is significant when its
+interval lies above ``m`` (below ``m`` for ``alternative='less'``), not
+above 0. The summary table states ``H0``, the value of ``m`` and the rule
+that set it, and gives the z-statistic ``(phi_j - m) / se``; the data frame
+from ``to_frame()`` has a ``margin`` column.
 
 .. list-table::
    :header-rows: 1
@@ -85,15 +87,33 @@ Three margin strategies are available:
 
    * - ``margin_method``
      - Behaviour
+   * - ``'auto'`` (default)
+     - ``m = 0`` with fewer than 10 units, ``'gap'`` with fewer than 30, and
+       ``'mixture'`` otherwise.
    * - ``'fixed'``
-     - Use the provided ``margin`` value directly.
+     - Use the provided ``margin`` value.
    * - ``'gap'``
-     - Set the margin to the midpoint of the largest gap in the sorted point
-       estimates.  Useful for separating important from unimportant features
-       automatically.
+     - Sort the estimates and set ``m`` to the top of the lower cluster, below
+       the largest gap on the log scale. ``m`` is then the estimate of one
+       unit, whose z-statistic is 0; the summary marks it with ``(m)`` and
+       ``get_margin_units()`` returns its index.
    * - ``'mixture'``
-     - Fit a :class:`~fdfi.utils.TwoComponentMixture` to the point estimates;
-       use the upper quantile of the smaller component as the margin.
+     - Fit a :class:`~fdfi.utils.TwoComponentMixture` to the estimates and use
+       the upper quantile (``margin_quantile``) of the smaller component.
+
+A margin chosen from the estimates is exploratory: the intervals and p-values
+do not account for its selection, and with a handful of units it is one of a
+few numbers, which is why ``'auto'`` uses ``m = 0`` below 10 units. For a
+confirmatory analysis, fix the margin in advance and use the fixed variance
+floor:
+
+.. code-block:: python
+
+   ci = explainer.conf_int(
+       alternative="greater",
+       margin_method="fixed", margin=0.0,
+       var_floor_method="fixed",
+   )
 
 ----
 

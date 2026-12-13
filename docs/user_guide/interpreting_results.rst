@@ -149,11 +149,14 @@ following getters (arrays have length ``d`` for feature-level output, or length
        ``multitest_method`` was specified (e.g. ``'fdr_bh'``).
    * - ``get_margin()``
      - ``float``
-     - The null-hypothesis threshold used.  ``0.0`` by default (test against
-       zero importance).
+     - The margin ``m`` of ``H0: phi <= m`` (see :doc:`statistical_inference`).
    * - ``get_margin_method()``
      - ``str``
      - How the margin was selected: ``'fixed'``, ``'gap'``, or ``'mixture'``.
+   * - ``get_margin_units()``
+     - ``ndarray``
+     - Indices of the units whose estimate equals the margin under the gap
+       rule (their z-statistic is 0); empty for other rules.
    * - ``get_alternative()``
      - ``str``
      - ``'two-sided'``, ``'greater'``, or ``'less'``.

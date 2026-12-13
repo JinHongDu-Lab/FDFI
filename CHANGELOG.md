@@ -1,5 +1,45 @@
 # Changelog
 
+## [Unreleased]
+### Changed
+- **Inference output states its null hypothesis**: ``conf_int()`` tests
+  ``H0: phi <= m`` and its intervals are for ``phi``, but the output did not
+  show ``m`` beside them, so an interval above 0 with ``p = 0.5`` looked
+  contradictory when ``m`` was chosen from the estimates. The summary table
+  now states ``H0``, the value of ``m`` and the rule that set it, and the
+  decision rule; it gives the z-statistic against ``m`` and marks with
+  ``(m)`` the unit whose estimate is ``m`` under the gap rule (its
+  z-statistic is 0, ``ConfIntResults.get_margin_units()``). ``to_frame()``
+  has a ``margin`` column, and the printed ``ConfIntResults`` states ``H0``.
+- **Automatic margin with few units**: ``margin_method='auto'`` now uses
+  ``m = 0`` with fewer than 10 units, the gap rule with fewer than 30 and the
+  mixture rule otherwise. A margin chosen from a handful of estimates is one
+  of them.
+- One-sided (``'greater'``) p-values use the normal survival function, so
+  they stay accurate far in the tail instead of rounding to 0.
+
+### Added
+- ``fdfi.inference`` holds the Wald inference shared by explainers.
+  ``fdfi.inference.conf_int(ueifs, ...)`` applies ``conf_int()`` to
+  per-observation contributions computed outside an explainer, with
+  ``n_folds`` for the cross-fitted scale ``sqrt(n (K - 1) / K)``.
+
+### Fixed
+- ``FlowExplainer.set_flow()`` and ``fit_flow()`` no longer re-encode the
+  data for diagnostics when ``compute_diagnostics=False``.
+- The flow Jacobian no longer triggers PyTorch's warning about converting a
+  tensor that requires grad; the values are unchanged.
+
+### Replication
+- The benchmark computes its tests with ``fdfi.inference.conf_int`` (fixed
+  margin 0, one-sided, fixed variance floor of Appendix B) instead of its own
+  function, and sets the FDFI resampling pool with ``set_flow()``; the numbers
+  are unchanged.
+- ``case_studies.py`` no longer suppresses warnings.
+- The replication README states that the simulated covariates, drawn with
+  NumPy's ``multivariate_normal``, are reproduced exactly on Linux x86-64 (the
+  platform of the reported results) and differ on other platforms.
+
 ## [0.2.1] - 2026-11-29
 ### Fixed
 - **Gaussian EOT coupling**: ``EOTExplainer`` used the scale

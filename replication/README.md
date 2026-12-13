@@ -189,6 +189,15 @@ The commands work as follows.
   are kept per seed count, so a check run does not interfere with a full run.
 - Without a GPU, the flow of FDFI is trained on the CPU, which is much slower.
 
+**Platform.** The simulated covariates are drawn with NumPy's
+`multivariate_normal`, whose draws depend on the linear-algebra library that
+NumPy uses. With the versions in `requirements-lock.txt`, Linux x86-64, the
+platform of the reported results, draws the same covariates, so reruns there
+match the reported results up to the small hardware differences noted above.
+On other platforms, such as macOS on Apple silicon, the same seeds give
+different covariates, and the rerun results agree with the reported ones only
+within Monte Carlo error.
+
 **Approximate running times.** On the machine described above, FDFI flow
 matching used the GPU and the other methods used the CPUs. The running times
 are roughly estimated as follows:

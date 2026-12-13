@@ -101,7 +101,9 @@ class TestConfIntResults:
         assert ci.get_multitest_method() == "bonferroni"
         assert ci.get_alternative() == "two-sided"
         assert isinstance(ci.get_margin(), float)
-        assert ci.get_margin_method() == "gap"
+        # Five features: the automatic rule fixes the margin at 0.
+        assert ci.get_margin_method() == "fixed"
+        np.testing.assert_array_equal(frame["margin"], ci.get_margin())
 
     def test_optional_fields(self, fitted_ot):
         explainer, _ = fitted_ot

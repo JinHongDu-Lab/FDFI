@@ -17,7 +17,6 @@ import time
 from pathlib import Path
 import numpy as np
 import pandas as pd
-from scipy.stats import norm
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LassoLarsIC
 from sklearn.metrics import r2_score, roc_auc_score
@@ -27,6 +26,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.utils import shuffle
 
 from fdfi.explainers import EOTExplainer, FlowExplainer, OTExplainer
+from fdfi.inference import conf_int
 
 
 DESIGN_STATUS = "REFERENCE_EXPERIMENT_1_SPECIFICATION"
@@ -430,36 +430,47 @@ def _fit_crossfit_predictors(
     return folds, float(r2_score(y, prediction))
 
 
-def _reference_inference(
+def _benchmark_inference(
     ueifs: np.ndarray,
     y: np.ndarray,
     n_folds: int = N_FOLDS,
 ) -> dict[str, object]:
-    """Apply the exact Experiment 1 threshold and variance-floor calculation."""
-    ueifs = np.asarray(ueifs, dtype=float).copy()
+    """One-sided tests of H0: phi_j <= 0 with ``fdfi.inference.conf_int``.
+
+    Every feature is its own group, so ``threshold_null`` sets the
+    contributions of a feature with negative mean to zero. The fixed variance
+    floor adds the Appendix B constant
+    ``c = min(sd(Y), Var(Y), Var(Y)^2, Var(Y)^4) / d^2`` to the variance of the
+    contributions: ``conf_int`` adds ``var_floor_c^2 / n`` to the squared
+    standard error, whose scale is ``n (K - 1) / K`` with K folds.
+    """
+    ueifs = np.asarray(ueifs, dtype=float)
     if ueifs.ndim != 2 or ueifs.shape[0] != len(y):
         raise ValueError("ueifs must have shape (len(y), d)")
-    ueifs[:, np.nanmean(ueifs, axis=0) < 0] = 0.0
-    score = np.nanmean(ueifs, axis=0)
-    variance = np.nanvar(ueifs, axis=0, ddof=1)
-    var_y = float(np.nanvar(y, ddof=1))
-    floor_c = min(np.sqrt(var_y), var_y, var_y**2, var_y**4) / ueifs.shape[1] ** 2
-    sigma = np.sqrt(variance + floor_c) + 1e-9
-    effective_root_n = np.sqrt(len(y))
-    if n_folds > 1:
-        effective_root_n *= np.sqrt((n_folds - 1) / n_folds)
-    se = sigma / effective_root_n
-    zscore = score / se
-    pvalue = norm.sf(zscore)
+    d = ueifs.shape[1]
+    var_y = float(np.var(y, ddof=1))
+    floor_c = min(np.sqrt(var_y), var_y, var_y**2, var_y**4) / d**2
+    fold_scale = n_folds / (n_folds - 1) if n_folds > 1 else 1.0
+    ci = conf_int(
+        ueifs,
+        alpha=ALPHA,
+        groups=np.arange(d),
+        threshold_null=True,
+        n_folds=n_folds,
+        var_floor_method="fixed",
+        var_floor_c=float(np.sqrt(floor_c * fold_scale)),
+        margin=0.0,
+        margin_method="fixed",
+        alternative="greater",
+    )
     return {
-        "score": score,
-        "se": se,
-        "pvalue": pvalue,
-        "reject_null": pvalue < ALPHA,
-        "margin": 0.0,
-        "margin_method": "fixed",
+        "score": ci.get_score(),
+        "se": ci.get_se(),
+        "pvalue": ci.get_pvalue(),
+        "reject_null": ci.get_reject_null(),
+        "margin": ci.get_margin(),
+        "margin_method": ci.get_margin_method(),
         "variance_floor_c": floor_c,
-        "ueifs": ueifs,
     }
 
 
@@ -487,7 +498,7 @@ def _crossfit_loco(
             ueifs[test_idx, feature] = (
                 (y[test_idx] - reduced_prediction) ** 2 - base_loss
             )
-    return _reference_inference(ueifs, y)
+    return _benchmark_inference(ueifs, y)
 
 
 def _crossfit_conditional_cpi(
@@ -524,7 +535,7 @@ def _crossfit_conditional_cpi(
                 )
                 losses[draw] = (y_test - full_model.predict(changed)) ** 2
             ueifs[test_idx, feature] = 0.5 * (losses - base_loss).mean(axis=0)
-    return _reference_inference(ueifs, y)
+    return _benchmark_inference(ueifs, y)
 
 
 def _fit_reference_flow(
@@ -588,7 +599,6 @@ def _crossfit_transformed(
             if flow_model is None:
                 raise ValueError("FDFI requires the shared auxiliary flow model")
             explainer = FlowExplainer(
-                flow_model=flow_model,
                 fit_flow=False,
                 verbose=False,
                 jacobian_mode="avg_sq",
@@ -596,13 +606,14 @@ def _crossfit_transformed(
                 **common,
             )
             # The reference estimator resamples latent values encoded from the
-            # current training fold while reusing the auxiliary-trained flow.
-            explainer.Z_full = explainer._encode_to_Z(X[train_idx])
+            # current training fold while reusing the auxiliary-trained flow;
+            # set_flow() encodes the explainer's data, the training fold.
+            explainer.set_flow(flow_model)
         else:
             raise ValueError(f"unknown DFI/FDFI family: {family}")
         explainer(X[test_idx], y=y[test_idx])
         ueifs[test_idx] = np.asarray(explainer.ueifs_X)
-    return _reference_inference(ueifs, y)
+    return _benchmark_inference(ueifs, y)
 
 
 def _scenarios(cfg: dict[str, object]) -> list[dict[str, object]]:
@@ -933,14 +944,13 @@ def _prepare_runtime_explainers(
             explainer = EOTExplainer(epsilon=0.001, **common)
         else:
             explainer = FlowExplainer(
-                flow_model=flow_model,
                 fit_flow=False,
                 verbose=False,
                 jacobian_mode="avg_sq",
                 jacobian_n_samples=len(test_idx),
                 **common,
             )
-            explainer.Z_full = explainer._encode_to_Z(X[train_idx])
+            explainer.set_flow(flow_model)
         prepared.append((test_idx, explainer))
     return prepared
 

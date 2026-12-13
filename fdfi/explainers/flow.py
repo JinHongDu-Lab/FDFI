@@ -370,7 +370,7 @@ class FlowExplainer(Explainer):
 
     def _refresh_flow_diagnostics(self) -> None:
         """Compute diagnostics from high-precision X -> Z -> X round-trip."""
-        if self.data is None or self.flow_model is None:
+        if not self.compute_diagnostics or self.data is None or self.flow_model is None:
             return
         Z_diag = self._encode_to_Z(
             self.data,
