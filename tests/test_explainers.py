@@ -13,6 +13,8 @@ from fdfi.explainers import (
     Crossfitting,
 )
 
+from fdfi.inference import _gap_margin
+
 HAS_TORCH = importlib.util.find_spec("torch") is not None
 
 
@@ -183,7 +185,7 @@ class TestOTExplainer:
         active_mean = phi_X[:5].mean()
         null_mean = phi_X[10:].mean()
         assert active_mean > null_mean
-        ci = explainer.conf_int(
+        ci = results.conf_int(
             alpha=0.05, target="X", alternative="two-sided", var_floor_c=0.0
         )
         assert np.all(ci.get_ci_lower()[:10] > 0)
@@ -249,20 +251,20 @@ class TestEOTExplainer:
         active_mean = phi_X[:5].mean()
         null_mean = phi_X[10:].mean()
         assert active_mean > null_mean
-        ci = explainer.conf_int(
+        ci = results.conf_int(
             alpha=0.05, target="X", alternative="two-sided", var_floor_c=0.0
         )
         assert np.all(ci.get_ci_lower()[:10] > 0)
         assert ci.get_score() is not None
 
-    def test_margin_method_auto_uses_gap_for_small_d(self):
-        """auto margin should use gap method when d < 30."""
+    def test_margin_method_auto_rule(self):
+        """auto: m = 0 below 10 units, gap below 30, mixture otherwise."""
         X_train, _ = generate_exp3_data(n=90, seed=30)
         X_test, _ = generate_exp3_data(n=40, seed=31)
         explainer = EOTExplainer(exp3_model, X_train, nsamples=5, random_state=0)
-        explainer(X_test)
+        results = explainer(X_test)
 
-        ci = explainer.conf_int(alpha=0.05, target="X", alternative="greater")
+        ci = results.conf_int(alpha=0.05, target="X", alternative="greater")
         # exp3 has d=50 features, so auto should pick mixture
         assert ci.get_margin_method() == "mixture"
 
@@ -273,18 +275,24 @@ class TestEOTExplainer:
         X_st = rng.standard_normal((30, d_small))
         model_s = lambda x: 3.0 * x[:, 0] + 2.0 * x[:, 1]
         exp_s = EOTExplainer(model_s, X_s, nsamples=5, random_state=0)
-        exp_s(X_st)
-        ci_s = exp_s.conf_int(alpha=0.05, target="X", alternative="greater")
-        assert ci_s.get_margin_method() == "gap"
-        assert ci_s.get_margin() >= 0
+        ci_s = exp_s(X_st).conf_int(alpha=0.05, target="X", alternative="greater")
+        assert ci_s.get_margin_method() == "fixed"
+        assert ci_s.get_margin() == 0.0
+        assert "automatic rule with fewer than 10 units" in repr(ci_s)
+
+        X_m = rng.standard_normal((60, 15))
+        exp_m = EOTExplainer(model_s, X_m, nsamples=5, random_state=0)
+        ci_m = exp_m(rng.standard_normal((30, 15))).conf_int(alpha=0.05, target="X", alternative="greater")
+        assert ci_m.get_margin_method() == "gap"
+        assert ci_m.get_margin() >= 0
 
     def test_margin_method_fixed(self):
         """fixed margin should use the provided value."""
         X_train, _ = generate_exp3_data(n=90, seed=32)
         X_test, _ = generate_exp3_data(n=40, seed=33)
         explainer = EOTExplainer(exp3_model, X_train, nsamples=5, random_state=0)
-        explainer(X_test)
-        ci = explainer.conf_int(
+        results = explainer(X_test)
+        ci = results.conf_int(
             alpha=0.05, target="X", alternative="greater",
             margin=0.5, margin_method="fixed",
         )
@@ -296,8 +304,8 @@ class TestEOTExplainer:
         X_train, _ = generate_exp3_data(n=90, seed=34)
         X_test, _ = generate_exp3_data(n=40, seed=35)
         explainer = EOTExplainer(exp3_model, X_train, nsamples=5, random_state=0)
-        explainer(X_test)
-        ci = explainer.conf_int(
+        results = explainer(X_test)
+        ci = results.conf_int(
             alpha=0.05, target="X", alternative="greater",
             margin_method="gap",
         )
@@ -307,9 +315,9 @@ class TestEOTExplainer:
     def test_gap_margin_with_mixed_sign_null_scores(self):
         """Null scores of either sign stay in the lower cluster."""
         phi = np.array([3.67, 1.27, 2.38, 0.347, 1.01, -0.0031, -0.0041, 0.0047, 0.0008, -0.0056])
-        assert Explainer._gap_margin(phi) == pytest.approx(0.0047)
-        assert Explainer._gap_margin(np.array([-0.01, -0.002, 0.5, 1.0])) == 0.0
-        assert Explainer._gap_margin(np.array([0.001, 0.002, 0.5, 1.0])) == pytest.approx(0.002)
+        assert _gap_margin(phi) == pytest.approx(0.0047)
+        assert _gap_margin(np.array([-0.01, -0.002, 0.5, 1.0])) == 0.0
+        assert _gap_margin(np.array([0.001, 0.002, 0.5, 1.0])) == pytest.approx(0.002)
 
     def test_diagnostics_populated(self):
         X_train, _ = generate_exp3_data(n=90, seed=13)
@@ -572,7 +580,7 @@ class TestFlowExplainer:
         results = explainer(X_test)
         
         # Test conf_int
-        ci = explainer.conf_int(alpha=0.05, target='X', alternative='two-sided')
+        ci = results.conf_int(alpha=0.05, target='X', alternative='two-sided')
         
         assert ci.get_score() is not None
         assert ci.get_se() is not None
@@ -714,7 +722,7 @@ class TestCrossfittingInit:
         cf = Crossfitting(_simple_model, data, explainer_class=OTExplainer, cv=3)
         assert cf.explainer_class is OTExplainer
         assert cf.fold_explainers == []
-        assert cf.ueifs_X is None
+        assert not hasattr(cf, "ueifs_X")
 
     def test_cv_int_resolves_to_kfold(self):
         from sklearn.model_selection import KFold
@@ -812,8 +820,8 @@ class TestCrossfittingWithOT:
             explainer_class=OTExplainer, cv=3, nsamples=10,
             random_state=0,
         )
-        cf()
-        ci = cf.conf_int(alpha=0.05)
+        results = cf()
+        ci = results.conf_int(alpha=0.05)
         assert ci.get_ci_lower() is not None
         assert ci.get_ci_upper() is not None
         assert ci.get_ci_lower().shape == (4,)
@@ -826,8 +834,8 @@ class TestCrossfittingWithOT:
             explainer_class=OTExplainer, cv=3, nsamples=10,
             random_state=0,
         )
-        cf()
-        output = cf.summary(print_output=False)
+        results = cf()
+        output = results.summary().as_text()
         assert "Feature Importance" in output
 
     def test_ensemble_predict_new_data(self):
@@ -860,9 +868,9 @@ class TestCrossfittingWithOT:
             def __init__(self, inner):
                 self.inner = inner
 
-            def __call__(self, X, y=None):
+            def _ueifs(self, X, y=None):
                 seen.append(y)
-                return self.inner(X, y=y)
+                return self.inner._ueifs(X, y)
 
         cf.fold_explainers = [Spy(e) for e in cf.fold_explainers]
         cf(X_new, y=y_new)
@@ -950,7 +958,7 @@ class TestCrossfittingSplitters:
         results = cf()
         assert results.get_phi_X().shape == (3,)
         # All 60 samples should have been evaluated
-        assert cf.ueifs_X.shape[0] == 60
+        assert results.get_ueifs_X().shape[0] == 60
 
     def test_group_kfold(self):
         from sklearn.model_selection import GroupKFold
@@ -993,75 +1001,70 @@ class TestCrossfittingSplitters:
 # ── Group importance tests ────────────────────────────────────────────
 
 
-def _make_ot_explainer_with_results(seed=42):
-    """Create an OTExplainer and run it so ueifs are populated."""
+def _make_ot_results(seed=42):
+    """Run an OTExplainer and return its results, which hold the UEIFs."""
     rng = np.random.default_rng(seed)
     data = rng.standard_normal((80, 5))
     X = rng.standard_normal((60, 5))
     explainer = OTExplainer(_simple_model, data, nsamples=5, random_state=0)
-    explainer(X)
-    return explainer
+    return explainer(X)
 
 
-class TestGroupImportanceInput:
-    """Test _normalize_groups and input validation."""
+class TestGroupInput:
+    """Group specifications accepted by results.conf_int(groups=...)."""
 
     def test_dict_input(self):
-        explainer = _make_ot_explainer_with_results()
-        groups = {"ab": [0, 1], "cde": [2, 3, 4]}
-        res = explainer.group_importance(groups)
-        assert set(res.keys()) == {"groups", "importance", "se", "zscore", "pvalue"}
-        assert len(res["groups"]) == 2
-        assert res["importance"].shape == (2,)
+        results = _make_ot_results()
+        res = results.conf_int(groups={"ab": [0, 1], "cde": [2, 3, 4]})
+        assert res.get_groups() == ["ab", "cde"]
+        assert res.get_score().shape == (2,)
 
     def test_array_input(self):
-        explainer = _make_ot_explainer_with_results()
+        results = _make_ot_results()
         labels = np.array(["A", "A", "B", "B", "B"])
-        res = explainer.group_importance(labels)
-        assert len(res["groups"]) == 2
-        assert set(res["groups"]) == {"A", "B"}
+        res = results.conf_int(groups=labels)
+        assert set(res.get_groups()) == {"A", "B"}
 
     def test_dataframe_input(self):
         import pandas as pd
-        explainer = _make_ot_explainer_with_results()
+        results = _make_ot_results()
         df = pd.DataFrame(
             {"g1": [1, 1, 0, 0, 0], "g2": [0, 0, 1, 1, 1]},
         )
-        res = explainer.group_importance(df)
-        assert len(res["groups"]) == 2
+        res = results.conf_int(groups=df)
+        assert len(res.get_groups()) == 2
 
     def test_overlapping_groups(self):
         import pandas as pd
-        explainer = _make_ot_explainer_with_results()
+        results = _make_ot_results()
         df = pd.DataFrame(
             {"g1": [1, 1, 0, 0, 0], "g2": [0, 1, 1, 0, 0]},  # feature 1 in both
         )
-        res = explainer.group_importance(df)
-        assert len(res["groups"]) == 2
-        assert np.all(np.isfinite(res["importance"]))
+        res = results.conf_int(groups=df)
+        assert len(res.get_groups()) == 2
+        assert np.all(np.isfinite(res.get_score()))
 
     def test_invalid_input_raises(self):
-        explainer = _make_ot_explainer_with_results()
+        results = _make_ot_results()
         with pytest.raises(TypeError):
-            explainer.group_importance("bad_input")
+            results.conf_int(groups="bad_input")
 
 
 class TestGroupImportanceBehavior:
-    """Test group_importance logic and conf_int(groups=...)."""
+    """conf_int(groups=...) on the results object."""
 
-    def test_before_call_raises(self):
+    def test_old_explainer_interface_removed(self):
         rng = np.random.default_rng(0)
         data = rng.standard_normal((50, 4))
         explainer = OTExplainer(_simple_model, data, nsamples=5, random_state=0)
-        # Haven't called explainer(X) yet
-        with pytest.raises(ValueError, match="Per-sample UEIFs not available"):
-            explainer.conf_int(groups={"all": [0, 1, 2, 3]})
+        for name in ("conf_int", "summary", "group_importance"):
+            assert not hasattr(explainer, name)
 
     def test_conf_int_groups(self):
-        explainer = _make_ot_explainer_with_results()
+        results = _make_ot_results()
         groups = {"ab": [0, 1], "cde": [2, 3, 4]}
-        res = explainer.conf_int(groups=groups)
-        
+        res = results.conf_int(groups=groups)
+
         assert res.get_groups() is not None
         assert len(res.get_groups()) == 2
         assert res.get_score().shape == (2,)
@@ -1070,60 +1073,52 @@ class TestGroupImportanceBehavior:
         assert res.get_pvalue() is not None
 
     def test_threshold_null(self):
-        explainer = _make_ot_explainer_with_results()
+        results = _make_ot_results()
         groups = {"all": [0, 1, 2, 3, 4]}
-        res_thresh = explainer.conf_int(
+        res_thresh = results.conf_int(
             groups=groups, threshold_null=True
         )
-        res_no = explainer.conf_int(
+        res_no = results.conf_int(
             groups=groups, threshold_null=False
         )
         # With thresholding, importance >= without (since we zero negatives)
         assert res_thresh.get_score()[0] >= res_no.get_score()[0] - 1e-12
 
     def test_se_adjustment(self):
-        explainer = _make_ot_explainer_with_results()
+        results = _make_ot_results()
         groups = {"all": [0, 1, 2, 3, 4]}
-        # Use var_floor_c which maps to the old se_adjustment
-        res_adj = explainer.conf_int(
+        res_adj = results.conf_int(
             groups=groups, var_floor_c=0.1, var_floor_method="fixed"
         )
-        res_no_adj = explainer.conf_int(
+        res_no_adj = results.conf_int(
             groups=groups, var_floor_c=0.0, var_floor_method="fixed"
         )
         # With adjustment, SE should be larger
         assert res_adj.get_se()[0] >= res_no_adj.get_se()[0]
 
     def test_single_feature_group(self):
-        explainer = _make_ot_explainer_with_results()
-        res = explainer.conf_int(
+        results = _make_ot_results()
+        res = results.conf_int(
             groups={"feat0": [0]}, threshold_null=False, var_floor_c=0.0
         )
         # Should match individual feature importance
-        phi_X = explainer.ueifs_X[:, 0].mean()
+        phi_X = results.get_ueifs_X()[:, 0].mean()
         assert np.isclose(res.get_score()[0], phi_X, atol=1e-10)
 
     def test_target_Z(self):
-        explainer = _make_ot_explainer_with_results()
-        res = explainer.conf_int(
+        results = _make_ot_results()
+        res = results.conf_int(
             groups={"ab": [0, 1]}, target="Z"
         )
         assert len(res.get_groups()) == 1
         assert np.all(np.isfinite(res.get_score()))
 
     def test_pvalues_valid(self):
-        explainer = _make_ot_explainer_with_results()
-        res = explainer.conf_int(groups={"ab": [0, 1], "cde": [2, 3, 4]})
+        results = _make_ot_results()
+        res = results.conf_int(groups={"ab": [0, 1], "cde": [2, 3, 4]})
         assert np.all(res.get_pvalue() >= 0)
         assert np.all(res.get_pvalue() <= 1)
         assert np.all(np.isfinite(res.get_score()))
-
-    def test_deprecation_warning(self):
-        explainer = _make_ot_explainer_with_results()
-        with pytest.warns(FutureWarning, match=r"group_importance\(\) is deprecated"):
-            res = explainer.group_importance({"ab": [0, 1]})
-        assert "importance" in res
-
 
 
 class TestMultipleTesting:
@@ -1131,9 +1126,9 @@ class TestMultipleTesting:
 
     @pytest.mark.parametrize("alternative", ["two-sided", "greater"])
     def test_scores_below_margin_are_not_significant(self, alternative):
-        explainer = _make_ot_explainer_with_results()
-        margin = 0.5 * explainer._last_results["phi_X"][0]
-        res = explainer.conf_int(
+        results = _make_ot_results()
+        margin = 0.5 * results.get_phi_X()[0]
+        res = results.conf_int(
             margin=margin, margin_method="fixed", var_floor_c=0.0,
             alternative=alternative,
         )
@@ -1145,9 +1140,9 @@ class TestMultipleTesting:
         assert np.array_equal(res.get_reject_null(), res.get_pvalue() < 0.05)
 
     def test_conf_int_multitest_bonferroni(self):
-        explainer = _make_ot_explainer_with_results()
+        results = _make_ot_results()
         # d=5 features
-        res = explainer.conf_int(multitest_method="bonferroni")
+        res = results.conf_int(multitest_method="bonferroni")
         
         assert res.get_pvalue_adj() is not None
         assert res.get_multitest_method() is not None
@@ -1160,8 +1155,8 @@ class TestMultipleTesting:
         assert np.array_equal(res.get_reject_null(), res.get_pvalue_adj() < 0.05)
 
     def test_conf_int_multitest_fdr_bh(self):
-        explainer = _make_ot_explainer_with_results()
-        res = explainer.conf_int(multitest_method="fdr_bh")
+        results = _make_ot_results()
+        res = results.conf_int(multitest_method="fdr_bh")
         
         assert res.get_pvalue_adj() is not None
         assert res.get_multitest_method() == "fdr_bh"
@@ -1170,8 +1165,8 @@ class TestMultipleTesting:
         assert np.array_equal(res.get_reject_null(), res.get_pvalue_adj() < 0.05)
 
     def test_summary_with_multitest(self):
-        explainer = _make_ot_explainer_with_results()
-        output = explainer.summary(multitest_method="fdr_bh", print_output=False)
+        results = _make_ot_results()
+        output = results.summary(multitest_method="fdr_bh").as_text()
         assert "Multiple testing: fdr_bh" in output
         assert "Adj P-val" in output
 
@@ -1181,9 +1176,9 @@ class TestMultipleTesting:
         monkeypatch.setitem(sys.modules, "statsmodels.stats.multitest", None)
         monkeypatch.setitem(sys.modules, "statsmodels", None)
         
-        explainer = _make_ot_explainer_with_results()
+        results = _make_ot_results()
         with pytest.raises(ImportError, match="Multiple testing correction requires statsmodels"):
-            explainer.conf_int(multitest_method="bonferroni")
+            results.conf_int(multitest_method="bonferroni")
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -1347,7 +1342,7 @@ class TestArbitraryLossCrossfitting:
         )
         results = cf()
         assert np.all(np.isfinite(results.get_phi_X()))
-        ci = cf.conf_int(alpha=0.05, target="X")
+        ci = results.conf_int(alpha=0.05, target="X")
         assert np.all(np.isfinite(ci.get_score()))
         assert np.all(ci.get_pvalue() >= 0) and np.all(ci.get_pvalue() <= 1)
 

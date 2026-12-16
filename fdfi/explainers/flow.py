@@ -370,7 +370,7 @@ class FlowExplainer(Explainer):
 
     def _refresh_flow_diagnostics(self) -> None:
         """Compute diagnostics from high-precision X -> Z -> X round-trip."""
-        if self.data is None or self.flow_model is None:
+        if not self.compute_diagnostics or self.data is None or self.flow_model is None:
             return
         Z_diag = self._encode_to_Z(
             self.data,
@@ -623,16 +623,21 @@ class FlowExplainer(Explainer):
             - phi_X: X-space importance (d,) - transformed via Jacobian
             - std_X: Standard deviation (d,)
             - se_X: Standard error (d,)
-            When method='both', these are CPI and the result also includes
-            the SCPI fields with suffix ``_scpi``.
+            - ueifs_X, ueifs_Z: pseudo outcomes of each observation (n, d)
+            When method='both', every field is named with its method:
+            ``phi_X_cpi`` and ``phi_X_scpi``, ``ueifs_X_cpi`` and
+            ``ueifs_X_scpi``, and so on (``get_phi_X_cpi()``, ...).
         """
         if self.method != "both":
             return self._explain(X, y)
         ueifs = self._ueifs_by_method(X, y)
-        self.ueifs_X, self.ueifs_Z = ueifs["cpi"]
-        results = self._moments(*ueifs["cpi"])
-        scpi = self._moments(*ueifs["scpi"])
-        results.update({f"{k}_scpi": v for k, v in scpi.items()})
+        results = {}
+        for method in ("cpi", "scpi"):
+            fields = self._moments(*ueifs[method])
+            fields.update(ueifs_X=ueifs[method][0], ueifs_Z=ueifs[method][1])
+            results.update({f"{k}_{method}": v for k, v in fields.items()})
         n = X.shape[0]
-        self._cache_results(results, n)
-        return ExplanationResults(results, explainer_name=type(self).__name__, n=n)
+        self._last_n = n
+        return ExplanationResults(
+            results, explainer_name=type(self).__name__, n=n, method="both"
+        )

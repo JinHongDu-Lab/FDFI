@@ -19,7 +19,6 @@ import os
 os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
 
 import time
-import warnings
 from pathlib import Path
 
 import platform
@@ -48,8 +47,6 @@ from fdfi.plots import (
     confidence_interval_plot,
     summary_plot,
 )
-
-warnings.filterwarnings("ignore")
 
 # Software versions
 print(f"fdfi {fdfi.__version__}")
@@ -164,17 +161,17 @@ pd.DataFrame({
 }).to_csv(OUT_DIR / "case1_feature_scores.csv", index=False)
 
 # Feature-level inference
-ci_X = eot_explainer.conf_int(target="X")
-ci_Z = eot_explainer.conf_int(target="Z")
+ci_X = eot_results.conf_int(target="X")
+ci_Z = eot_results.conf_int(target="Z")
 
 print("=== X-space feature summary ===")
-eot_explainer.summary(target="X")
+print(eot_results.summary(target="X"))
 
 print("\n=== Z-space feature summary ===")
-eot_explainer.summary(target="Z")
+print(eot_results.summary(target="Z"))
 
 # Group-level inference
-group_ci = eot_explainer.conf_int(
+group_ci = eot_results.conf_int(
     target="X",
     groups=df_groups,
     threshold_null=True,
@@ -189,19 +186,19 @@ res_df = (
 res_df.to_csv(OUT_DIR / "case1_group_results_X.csv", index=False)
 
 print("=== X-space group summary ===")
-eot_explainer.summary(
+print(eot_results.summary(
     target="X",
     groups=df_groups,
     threshold_null=True,
     multitest_method="bonferroni",
-)
+))
 print("\n=== Z-space group summary ===")
-eot_explainer.summary(
+print(eot_results.summary(
     target="Z",
     groups=df_groups,
     threshold_null=True,
     multitest_method="bonferroni",
-)
+))
 
 # Group labels
 group_mapping = pd.DataFrame({
@@ -484,10 +481,10 @@ results = explainer(X_values)
 
 print(f"results.get_phi_X().shape: {results.get_phi_X().shape}")
 print(f"results.get_se_X().shape: {results.get_se_X().shape}")
-print(f"explainer.ueifs_X shape: {explainer.ueifs_X.shape}")
+print(f"results.get_ueifs_X().shape: {results.get_ueifs_X().shape}")
 
 # Feature-level inference (Section 5.5)
-ci = explainer.conf_int(
+ci = results.conf_int(
     alternative='greater',
     multitest_method='fdr_bh',
 )
@@ -569,7 +566,7 @@ clinical_groups = {
     ],
 }
 
-clinical_group_ci = explainer.conf_int(
+clinical_group_ci = results.conf_int(
     alternative='greater',
     groups=clinical_groups,
     multitest_method='fdr_bh',
@@ -598,7 +595,7 @@ fig.savefig(FIG_DIR / "fig6_ctg_confidence_intervals.pdf", bbox_inches="tight")
 plt.close(fig)
 
 # Figure 7
-per_sample_phi_X = np.asarray(explainer.ueifs_X)
+per_sample_phi_X = np.asarray(results.get_ueifs_X())
 finite_vals = per_sample_phi_X[np.isfinite(per_sample_phi_X)]
 negative_fraction = float(np.mean(finite_vals < 0)) if finite_vals.size else np.nan
 

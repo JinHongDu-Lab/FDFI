@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from fdfi.explainers import Crossfitting, EOTExplainer, OTExplainer
-from fdfi.explainers.base import Explainer
+from fdfi.inference import _gap_margin
 from fdfi.results import ConfIntResults
 
 
@@ -24,12 +24,15 @@ def test_results_do_not_share_arrays_with_explainer():
     X, y = _linear_data()
     explainer = OTExplainer(_model, X, nsamples=5, random_state=0)
     results = explainer(X, y=y)
-    before = explainer.conf_int(target="X").get_score().copy()
+    before = results.conf_int(target="X").get_score().copy()
     with pytest.raises(ValueError):
         results.get_phi_X()[0] = 999.0
+    with pytest.raises(ValueError):
+        results.get_ueifs_X()[0, 0] = 999.0
+    explainer(X[:20], y=y[:20])  # a later call does not change these results
     np.array(results.get_phi_X())[0] = 999.0  # a writable copy is independent
-    np.testing.assert_array_equal(explainer.conf_int(target="X").get_score(), before)
-    ci = explainer.conf_int(target="X")
+    np.testing.assert_array_equal(results.conf_int(target="X").get_score(), before)
+    ci = results.conf_int(target="X")
     with pytest.raises(ValueError):
         ci.get_score()[0] = 999.0
 
@@ -50,11 +53,11 @@ def test_single_observation_has_no_standard_error():
     results = explainer(X[:1], y=y[:1])
     assert np.all(np.isnan(results.get_se_X()))
     with pytest.raises(ValueError, match="at least two"):
-        explainer.conf_int()
+        results.conf_int()
 
 
 def test_gap_margin_ignores_nan_scores():
-    margin = Explainer._gap_margin(np.array([np.nan, 0.001, 0.002, 1.0]))
+    margin = _gap_margin(np.array([np.nan, 0.001, 0.002, 1.0]))
     assert margin == pytest.approx(0.002)
 
 
@@ -84,21 +87,32 @@ def test_crossfit_group_se_matches_feature_se():
     X, y = _linear_data(n=200)
     cf = Crossfitting(_model, X, explainer_class=OTExplainer, cv=2, y=y,
                       nsamples=5, random_state=0)
-    cf()
+    results = cf()
     fixed = dict(var_floor_method="fixed", var_floor_c=0, margin_method="fixed",
                  margin=0, threshold_null=False)
     groups = {f"g{j}": [j] for j in range(X.shape[1])}
-    ci_groups = cf.conf_int(target="X", groups=groups, **fixed)
-    feature_se = cf.ueifs_X.std(axis=0, ddof=1) / np.sqrt(len(X) / 2)
+    ci_groups = results.conf_int(target="X", groups=groups, **fixed)
+    feature_se = results.get_ueifs_X().std(axis=0, ddof=1) / np.sqrt(len(X) / 2)
     np.testing.assert_allclose(ci_groups.get_se(), feature_se)
+    # The documented route from the pseudo outcomes gives the same inference.
+    from fdfi.inference import conf_int
+    direct = conf_int(results.get_ueifs_X(), n_folds=results.n_folds,
+                      groups=groups, **fixed)
+    np.testing.assert_allclose(direct.get_se(), ci_groups.get_se())
 
 
 def test_crossfit_groups_unavailable_after_new_data():
     X, y = _linear_data(n=200)
     cf = Crossfitting(_model, X, explainer_class=OTExplainer, cv=2, y=y,
                       nsamples=5, random_state=0)
-    cf()
-    cf(X[:50], y=y[:50])
-    assert isinstance(cf.conf_int(target="X"), ConfIntResults)
-    with pytest.raises(ValueError, match="not available"):
-        cf.conf_int(target="X", groups={"a": [0, 1]})
+    crossfit = cf()
+    new = cf(X[:50], y=y[:50])
+    assert isinstance(new.conf_int(target="X"), ConfIntResults)
+    assert crossfit.n_folds == 2 and new.n_folds == 2
+    for call in (lambda: new.conf_int(target="X", groups={"a": [0, 1]}),
+                 new.get_ueifs_X, new.get_ueifs_Z):
+        with pytest.raises(ValueError, match=r"Crossfitting on new data \(cf\(X_new\)\)"):
+            call()
+    assert new.summary().settings["n_units"] == X.shape[1]
+    # The cross-fitted results keep their own pseudo outcomes.
+    assert crossfit.conf_int(target="X", groups={"a": [0, 1]}).get_groups() == ["a"]

@@ -9,7 +9,7 @@ from importlib import metadata as importlib_metadata
 from pathlib import Path
 import re
 
-from .results import ConfIntResults, ExplanationResults
+from .results import ConfIntResults, ExplanationResults, FeatureImportanceSummary
 
 
 def _version_from_pyproject() -> str:
@@ -65,6 +65,7 @@ __all__ = [
     "Crossfitting",
     "ExplanationResults",
     "ConfIntResults",
+    "FeatureImportanceSummary",
     "resolve_loss",
     "available_losses",
     "squared_error",

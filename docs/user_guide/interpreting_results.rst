@@ -3,7 +3,7 @@ Interpreting Results
 
 After calling an explainer, FDFI returns two kinds of objects: the
 ``ExplanationResults`` from ``explainer(X_test)`` and the ``ConfIntResults``
-from ``explainer.conf_int()``. This page explains what every getter
+from ``results.conf_int()``. This page explains what every getter
 means and when to prefer X-space versus Z-space attribution.
 
 .. contents:: On this page
@@ -33,7 +33,7 @@ Calling any working explainer returns an object with the following getters:
      - ``(d,)``
      - Standard error of ``phi_X`` (across test samples).  Use this for error
        bars in :func:`~fdfi.plots.summary_bar` and confidence intervals in
-       :meth:`~fdfi.explainers.Explainer.conf_int`.
+       :meth:`~fdfi.results.ExplanationResults.conf_int`.
    * - ``get_std_X()``
      - ``(d,)``
      - Standard deviation of per-sample UEIFs in X-space (``se_X * sqrt(n)``).
@@ -49,20 +49,46 @@ Calling any working explainer returns an object with the following getters:
    * - ``get_std_Z()``
      - ``(d,)``
      - Standard deviation of per-sample UEIFs in Z-space.
+   * - ``get_ueifs_X()``
+     - ``(n_test, d)``
+     - Per-sample UEIFs (observation-level pseudo outcomes) in X-space; their
+       column means are ``phi_X``.
+   * - ``get_ueifs_Z()``
+     - ``(n_test, d)``
+     - Per-sample UEIFs in Z-space.
+
+The object also provides the inference methods ``conf_int()`` and
+``summary()``, computed from the values it holds. Calling the explainer again
+returns a new object and leaves this one unchanged, and ``conf_int()`` can be
+called repeatedly with different settings.
 
 Per-Sample UEIFs
 ~~~~~~~~~~~~~~~~
 
-After calling ``explainer(X_test)`` the explainer also stores per-sample
-attributions as instance attributes:
+``results.get_ueifs_X()`` and ``results.get_ueifs_Z()`` return the per-sample
+attributions, each of shape ``(n_test, d)``. They belong to the results of one
+call; the explainer does not keep them.
 
-* ``explainer.ueifs_X``  — shape ``(n_test, d)``
-* ``explainer.ueifs_Z``  — shape ``(n_test, d)``
+.. warning::
+
+   For the results of ``Crossfitting`` (``results = cf()``), the per-sample
+   UEIFs are held-out values pooled over ``K = results.n_folds`` folds. Their
+   standard error uses ``sqrt(n (K - 1) / K)`` rather than ``sqrt(n)``, and
+   ``get_phi_X()`` sets the estimate of a feature with a negative mean to 0,
+   so computing the mean and standard error of ``get_ueifs_X()`` or
+   ``get_ueifs_Z()`` directly gives wrong results. For inference use
+   ``results.conf_int()``, or
+   ``fdfi.inference.conf_int(results.get_ueifs_X(), n_folds=results.n_folds)``.
+
+   The results of ``Crossfitting`` on new data (``cf(X_new)``) average the
+   estimates of the fold explainers and keep no per-sample UEIFs, so
+   ``get_ueifs_X()``, ``get_ueifs_Z()`` and ``conf_int(groups=...)`` raise
+   ``ValueError``; feature-level ``conf_int()`` and ``summary()`` work.
 
 These are used by :func:`~fdfi.plots.summary_plot` (beeswarm),
 :func:`~fdfi.plots.waterfall_plot`, :func:`~fdfi.plots.force_plot`,
 :func:`~fdfi.plots.dependence_plot`, and
-:meth:`~fdfi.explainers.Explainer.conf_int` with ``groups=``.
+:meth:`~fdfi.results.ExplanationResults.conf_int` with ``groups=``.
 
 .. code-block:: python
 
@@ -73,7 +99,7 @@ These are used by :func:`~fdfi.plots.summary_plot` (beeswarm),
    summary_bar(results.get_phi_X(), results.get_se_X(), feature_names=feature_names)
 
    # Per-sample beeswarm
-   summary_plot(explainer.ueifs_X, features=X_test, feature_names=feature_names)
+   summary_plot(results.get_ueifs_X(), features=X_test, feature_names=feature_names)
 
 X-space vs. Z-space
 ~~~~~~~~~~~~~~~~~~~~
@@ -101,7 +127,7 @@ Both spaces answer different questions:
 The ``conf_int()`` Object
 ------------------------
 
-:meth:`~fdfi.explainers.Explainer.conf_int` returns a ``ConfIntResults`` with the
+:meth:`~fdfi.results.ExplanationResults.conf_int` returns a ``ConfIntResults`` with the
 following getters (arrays have length ``d`` for feature-level output, or length
 ``G`` for group-level output):
 
@@ -149,11 +175,14 @@ following getters (arrays have length ``d`` for feature-level output, or length
        ``multitest_method`` was specified (e.g. ``'fdr_bh'``).
    * - ``get_margin()``
      - ``float``
-     - The null-hypothesis threshold used.  ``0.0`` by default (test against
-       zero importance).
+     - The margin ``m`` of ``H0: phi <= m`` (see :doc:`statistical_inference`).
    * - ``get_margin_method()``
      - ``str``
      - How the margin was selected: ``'fixed'``, ``'gap'``, or ``'mixture'``.
+   * - ``get_margin_units()``
+     - ``ndarray``
+     - Indices of the units whose estimate equals the margin under the gap
+       rule (their z-statistic is 0); empty for other rules.
    * - ``get_alternative()``
      - ``str``
      - ``'two-sided'``, ``'greater'``, or ``'less'``.
@@ -164,7 +193,7 @@ following getters (arrays have length ``d`` for feature-level output, or length
 
 .. code-block:: python
 
-   ci = explainer.conf_int(alpha=0.05, alternative="greater")
+   ci = results.conf_int(alpha=0.05, alternative="greater")
    lower, upper = ci.get_ci()
 
    import numpy as np

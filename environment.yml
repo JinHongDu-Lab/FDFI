@@ -3,7 +3,7 @@ channels:
   - conda-forge
 dependencies:
   # ===== Core FDFI dependencies =====
-  - python=3.10
+  - python=3.13
   - numpy>=1.20.0
   - scipy>=1.7.0
   - matplotlib>=3.5.0

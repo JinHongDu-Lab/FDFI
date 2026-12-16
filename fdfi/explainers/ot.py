@@ -87,10 +87,6 @@ class OTExplainer(Explainer):
         Inverse of ``L``; used as the encoder ``X → Z``.
     Z_full : np.ndarray of shape (n_background, n_features)
         Background data projected into the latent space.
-    ueifs_X : np.ndarray of shape (n_test, n_features)
-        Per-sample UEIFs in the original X-space after calling the explainer.
-    ueifs_Z : np.ndarray of shape (n_test, n_features)
-        Per-sample UEIFs in the latent Z-space after calling the explainer.
     diagnostics : dict
         Disentanglement quality metrics; see :meth:`diagnose`.
 
@@ -110,7 +106,7 @@ class OTExplainer(Explainer):
     >>> print(results.get_phi_X())        # global importance, X-space
     >>> print(results.get_phi_Z())        # global importance, Z-space
     >>>
-    >>> ci = explainer.conf_int(alpha=0.05, alternative="greater")
+    >>> ci = results.conf_int(alpha=0.05, alternative="greater")
     >>> summary_bar(results.get_phi_X(), results.get_se_X(), show=False)
     """
     def __init__(

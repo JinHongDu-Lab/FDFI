@@ -190,7 +190,7 @@ class TwoComponentMixture:
 
     Fits a two-Gaussian mixture to a 1-D array of non-negative values and
     exposes component-specific quantile queries.  Used internally by
-    :meth:`~fdfi.explainers.Explainer.conf_int` for both variance-floor
+    :meth:`~fdfi.results.ExplanationResults.conf_int` for both variance-floor
     estimation (from raw standard errors) and practical-significance margin
     estimation (from point estimates).
 

@@ -1,7 +1,7 @@
 # FDFI - Flow-Disentangled Feature Importance
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 [![PyPI](https://img.shields.io/pypi/v/fdfi?label=pypi&color=orange)](https://pypi.org/project/fdfi)
 [![PyPI Downloads](https://static.pepy.tech/personalized-badge/fdfi?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=BRIGHTGREEN&left_text=downloads)](https://pepy.tech/projects/fdfi)
 [![Documentation](https://readthedocs.org/projects/fdfi/badge/?version=latest)](https://fdfi.readthedocs.io/en/latest/)
@@ -77,17 +77,28 @@ se_X = results.get_se_X()
 # With pandas installed: results.to_frame(sort=True)
 
 # Confidence intervals (post-hoc)
-ci = explainer.conf_int(alpha=0.05, target="X", alternative="two-sided")
+ci = results.conf_int(alpha=0.05, target="X", alternative="two-sided")
 lower, upper = ci.get_ci()
 pvalues = ci.get_pvalue()
 
 # With multiple testing correction (e.g., FDR control)
-ci_fdr = explainer.conf_int(multitest_method="fdr_bh")
-explainer.summary(multitest_method="fdr_bh")
+ci_fdr = results.conf_int(multitest_method="fdr_bh")
+summary = results.summary(multitest_method="fdr_bh")
+print(summary)                      # formatted table
+summary.settings["margin"]          # settings of the inference (here the margin m)
+summary.conf_int_results            # ConfIntResults behind the table
+summary.tables[1]                   # results table as a pandas DataFrame
+summary.as_latex()                  # also as_text(), as_html(), as_csv()
 ```
 
+Inference is a method of the results of each call: `results.conf_int()` and
+`results.summary()` use only the values held by `results`, so they can be
+called repeatedly with different settings, and calling the explainer on new
+data returns new results without changing earlier ones.
+
 Result objects expose their values through `get_*()` methods, such as
-`results.get_phi_Z()`, `ci.get_score()`, and `ci.get_ranking()`.
+`results.get_phi_Z()`, `results.get_ueifs_X()` (per-sample pseudo outcomes),
+`ci.get_score()`, and `ci.get_ranking()`.
 Use `to_frame()` for a pandas table, `top_features()` for the most important
 features, and `significant()` for significant features or groups.
 
@@ -114,7 +125,7 @@ correlation_heatmap(X_background, feature_names, show=False)
 summary_bar(results.get_phi_X(), results.get_se_X(), feature_names, show=False)
 
 # Distribution of per-observation contributions
-summary_plot(explainer.ueifs_X, features=X_test, feature_names=feature_names, show=False)
+summary_plot(results.get_ueifs_X(), features=X_test, feature_names=feature_names, show=False)
 
 # Inference and quality checks
 confidence_interval_plot(ci, feature_names=feature_names, show=False)
@@ -126,7 +137,7 @@ diagnostics_plot(explainer.diagnostics, feature_names=feature_names, show=False)
 By default, `conf_int()` uses:
 
 - `var_floor_method="mixture"`
-- `margin_method="auto"`: the gap rule is used for fewer than 30 units; otherwise, the mixture rule is used.
+- `margin_method="auto"`: the margin is 0 for fewer than 10 units, the gap rule is used for fewer than 30 units, and the mixture rule otherwise. A margin chosen from the estimates is exploratory; the summary table states the null hypothesis and the margin it tests against.
 - `threshold_null=True`: used for group-level inference.
 
 This improves stability for weak effects and avoids ad hoc thresholding in many use cases.
@@ -186,7 +197,7 @@ results = explainer(X_test)
 # results.get_phi_X(): same as phi_Z (Z-space methods)
 
 # Confidence intervals
-ci = explainer.conf_int(alpha=0.05, target="Z", alternative="two-sided")
+ci = results.conf_int(alpha=0.05, target="Z", alternative="two-sided")
 ```
 
 ### Explainer diagnostics
@@ -312,7 +323,7 @@ If you use FDFI in your research, please cite:
   title={FDFI: Python Library for Disentangled Feature Importance},
   author={FDFI Team},
   year={2026},
-  url={https://github.com/jinhongdu-lab/FDFI}
+  url={https://pypi.org/project/fdfi/}
 }
 
 @article{du2025disentangled,

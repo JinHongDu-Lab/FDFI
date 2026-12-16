@@ -252,7 +252,11 @@ class FlowMatchingModel:
             J = y_aug[self.dim:].reshape(self.dim, self.dim)
 
             x = x.detach().requires_grad_(True)
-            t_tensor = torch.tensor([[t]], dtype=torch.float32, device=self.device)
+            # The solver passes t as a tensor; detach it so that building the
+            # time input does not copy a tensor that requires grad.
+            t_tensor = torch.as_tensor(
+                t, dtype=torch.float32, device=self.device
+            ).detach().reshape(1, 1)
 
             v = self.model(x.unsqueeze(0), t_tensor).squeeze(0)
 

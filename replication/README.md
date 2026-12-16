@@ -100,13 +100,13 @@ replication/
 
 ## 2. Installation
 
-The results were obtained with Python 3.10.19. Run the following commands in
+The replication environment uses Python 3.13.18. Run the following commands in
 this folder.
 
-With pip (requires an existing Python 3.10 installation):
+With pip (requires an existing Python 3.13 installation):
 
 ```bash
-python3.10 -m venv .venv            # Windows: py -3.10 -m venv .venv
+python3.13 -m venv .venv            # Windows: py -3.13 -m venv .venv
 source .venv/bin/activate           # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
@@ -188,6 +188,15 @@ The commands work as follows.
   the setup. Rerun results and figures are written to `rerun/`; checkpoints
   are kept per seed count, so a check run does not interfere with a full run.
 - Without a GPU, the flow of FDFI is trained on the CPU, which is much slower.
+
+**Platform.** The simulated covariates are drawn with NumPy's
+`multivariate_normal`, whose draws depend on the linear-algebra library that
+NumPy uses. With the versions in `requirements-lock.txt`, Linux x86-64, the
+platform of the reported results, draws the same covariates, so reruns there
+match the reported results up to the small hardware differences noted above.
+On other platforms, such as macOS on Apple silicon, the same seeds give
+different covariates, and the rerun results agree with the reported ones only
+within Monte Carlo error.
 
 **Approximate running times.** On the machine described above, FDFI flow
 matching used the GPU and the other methods used the CPUs. The running times

@@ -286,8 +286,8 @@ are critical
        random_state=42,
    )
    results = cf()          # cross-fit on X_background
-   ci = cf.conf_int(alpha=0.05)
-   cf.summary()
+   ci = results.conf_int(alpha=0.05)
+   print(results.summary())
 
    # RepeatedKFold for lower-variance estimates
    cf = Crossfitting(
@@ -340,19 +340,19 @@ Transport target distribution:
 Statistical Inference: One-sided Tests and FDR
 ----------------------------------------------
 
-All working explainers support :meth:`~fdfi.explainers.Explainer.conf_int`
+All working explainers support :meth:`~fdfi.results.ExplanationResults.conf_int`
 with optional one-sided tests and multiple-testing correction.  Key options:
 
 .. code-block:: python
 
    # Two-sided test (default)
-   ci = explainer.conf_int(alpha=0.05)
+   ci = results.conf_int(alpha=0.05)
 
    # One-sided (only care about positive importance)
-   ci = explainer.conf_int(alpha=0.05, alternative="greater")
+   ci = results.conf_int(alpha=0.05, alternative="greater")
 
    # With Benjamini-Hochberg FDR correction
-   ci = explainer.conf_int(alpha=0.05, alternative="greater", multitest_method="fdr_bh")
+   ci = results.conf_int(alpha=0.05, alternative="greater", multitest_method="fdr_bh")
 
 For full guidance see :doc:`statistical_inference`.
 
@@ -364,7 +364,7 @@ All explainers support post-hoc confidence intervals:
 .. code-block:: python
 
    results = explainer(X_test)
-   ci = explainer.conf_int(
+   ci = results.conf_int(
        alpha=0.05,
        alternative="two-sided",     # or "greater", "less"
        margin=0.0,                  # Practical significance threshold
