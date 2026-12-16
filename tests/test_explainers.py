@@ -837,7 +837,7 @@ class TestCrossfittingWithOT:
             random_state=0,
         )
         cf()
-        output = cf.summary(print_output=False)
+        output = cf.summary().as_text()
         assert "Feature Importance" in output
 
     def test_ensemble_predict_new_data(self):
@@ -1181,7 +1181,7 @@ class TestMultipleTesting:
 
     def test_summary_with_multitest(self):
         explainer = _make_ot_explainer_with_results()
-        output = explainer.summary(multitest_method="fdr_bh", print_output=False)
+        output = explainer.summary(multitest_method="fdr_bh").as_text()
         assert "Multiple testing: fdr_bh" in output
         assert "Adj P-val" in output
 

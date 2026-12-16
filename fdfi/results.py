@@ -389,3 +389,279 @@ class ConfIntResults(_ResultBase):
             if hasattr(self, "_data"):
                 text += "\n" + self._repr_getters()
             return text
+
+
+def _latex_escape(text: str) -> str:
+    for char, repl in (("\\", r"\textbackslash{}"), ("&", r"\&"), ("%", r"\%"),
+                       ("$", r"\$"), ("#", r"\#"), ("_", r"\_"), ("{", r"\{"),
+                       ("}", r"\}"), ("~", r"\textasciitilde{}"),
+                       ("^", r"\textasciicircum{}")):
+        text = text.replace(char, repl)
+    return text
+
+
+def _html_escape(text: str) -> str:
+    return (text.replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+class FeatureImportanceSummary:
+    """
+    Summary of feature importance inference returned by
+    :meth:`Explainer.summary <fdfi.explainers.Explainer.summary>`.
+
+    The object follows the summary classes of statsmodels. ``print(s)`` shows
+    the formatted table, ``tables`` holds the settings (``tables[0]``) and
+    the results table (``tables[1]``) as pandas data frames, ``extra_txt``
+    holds the notes printed below the table, and ``as_text()``,
+    ``as_latex()``, ``as_html()`` and ``as_csv()`` export it.
+
+    The statistical inference behind the table is also available without
+    pandas: ``settings`` is a dictionary of its settings (the explainer,
+    target, significance level, alternative, multiple-testing method, null
+    hypothesis ``H0: phi <= m`` and decision rule, margin ``m`` and the rule
+    that chose it, variance floor, ``threshold_null`` and the number of
+    significant units), and ``conf_int_results`` is the
+    :class:`ConfIntResults` that holds the estimates, standard errors,
+    intervals, z-statistics, p-values and decisions.
+
+    Attributes
+    ----------
+    settings : dict
+        Settings of the inference, with the values used; for example
+        ``settings["margin"]`` is the margin ``m``.
+    conf_int_results : ConfIntResults
+        Results of :meth:`Explainer.conf_int` with the same arguments.
+    tables : list of pandas.DataFrame
+        ``tables[0]`` the settings and ``tables[1]`` the results table.
+    extra_txt : list of str
+        Null hypothesis, decision rule and notes printed below the table.
+
+    Examples
+    --------
+    >>> s = explainer.summary(alternative="greater")
+    >>> print(s)
+    >>> s.settings["margin"]
+    >>> s.conf_int_results.get_pvalue()
+    >>> s.tables[1].loc[0, "pvalue"]
+    >>> s.as_latex()
+    """
+
+    #: Signs printed next to p-values, as in R and statsmodels.
+    SIGNIF_CODES = "Signif. codes:  0 '***' 0.01 '**' 0.05 '*' 0.1 ' ' 1"
+
+    def __init__(
+        self,
+        conf_int_results: ConfIntResults,
+        settings: Dict[str, Any],
+        title: str = "Feature Importance Results",
+    ):
+        self.conf_int_results = conf_int_results
+        self.settings = dict(settings)
+        self.title = title
+        null, rule = conf_int_results._null_hypothesis()
+        self.extra_txt = [null, rule]
+        if len(conf_int_results.get_margin_units()):
+            self.extra_txt.append("(m) The estimate of this unit is m, so its z is 0.")
+
+    # ------------------------------------------------------------------
+    # Table contents
+    # ------------------------------------------------------------------
+    def _pvalues(self) -> np.ndarray:
+        ci = self.conf_int_results
+        return ci.get_pvalue_adj() if ci.get_multitest_method() else ci.get_pvalue()
+
+    def _pvalue_label(self) -> Tuple[str, str]:
+        if self.conf_int_results.get_multitest_method():
+            return "pvalue_adj", "Adj P-val"
+        return "pvalue", "P-value"
+
+    def _stars(self) -> List[str]:
+        return [
+            "***" if p < 0.01 else "**" if p < 0.05 else "*" if p < 0.1 else ""
+            for p in self._pvalues()
+        ]
+
+    def _unit_names(self, mark: bool = True) -> List[str]:
+        ci = self.conf_int_results
+        marked = set(np.asarray(ci.get_margin_units()).tolist()) if mark else set()
+        return [
+            f"{name} (m)" if i in marked else str(name)
+            for i, name in enumerate(ci.names)
+        ]
+
+    def _unit_label(self) -> str:
+        return "Group" if self.conf_int_results.get_groups() is not None else "Feature"
+
+    def _columns(self) -> List[Tuple[str, str, np.ndarray]]:
+        """(key, printed label, values) of the numeric columns."""
+        ci = self.conf_int_results
+        key, label = self._pvalue_label()
+        return [
+            ("estimate", "Estimate", ci.get_score()),
+            ("se", "Std Err", ci.get_se()),
+            ("ci_lower", "CI Lower", ci.get_ci_lower()),
+            ("ci_upper", "CI Upper", ci.get_ci_upper()),
+            ("zscore", "z", ci.get_zscore()),
+            (key, label, self._pvalues()),
+        ]
+
+    def _settings_lines(self) -> List[str]:
+        s = self.settings
+        lines = [
+            f"Method: {s['method']}",
+            f"Number of units: {s['n_units']}",
+            f"Significance level: {s['alpha']}",
+            f"Alternative: {s['alternative']}",
+        ]
+        if s.get("multitest_method"):
+            lines.append(f"Multiple testing: {s['multitest_method']}")
+        return lines
+
+    @property
+    def tables(self) -> list:
+        """``[settings, results]`` as pandas data frames, as in
+        ``statsmodels`` ``summary2()``. Requires pandas."""
+        pd = _require_pandas()
+        settings = pd.DataFrame(
+            {"value": list(self.settings.values())},
+            index=pd.Index(list(self.settings), name="setting"),
+            dtype=object,
+        )
+        cols = {key: values for key, _, values in self._columns()}
+        cols["reject_null"] = self.conf_int_results.get_reject_null()
+        cols["signif"] = self._stars()
+        results = pd.DataFrame(
+            cols,
+            index=pd.Index(self.conf_int_results.names, name=self._unit_label().lower()),
+        )
+        return [settings, results]
+
+    # ------------------------------------------------------------------
+    # Export
+    # ------------------------------------------------------------------
+    def as_text(self) -> str:
+        """Return the summary as plain text."""
+        names = self._unit_names()
+        unit_label = self._unit_label()
+        w = max([len(unit_label)] + [len(name) for name in names])
+        cols = self._columns()
+        header = f"{unit_label:<{w}} " + " ".join(
+            f"{label:>{7 if key == 'zscore' else 9}}" for key, label, _ in cols
+        ) + f" {'Sig':>4}"
+        width = max(len(header), 60)
+
+        def cell(key: str, value: float) -> str:
+            if key == "zscore":
+                return f"{value:>7.2f}"
+            return f"{value:>9.4f}" if np.isfinite(value) else f"{value:>9}"
+
+        lines = ["=" * width, self.title, "=" * width]
+        lines += self._settings_lines()
+        lines += self.extra_txt[:2]
+        lines += ["-" * width, header, "-" * width]
+        stars = self._stars()
+        for i, name in enumerate(names):
+            row = " ".join(cell(key, values[i]) for key, _, values in cols)
+            lines.append(f"{name:<{w}} {row} {stars[i]:>4}")
+        lines.append("=" * width)
+        lines.append(
+            f"Significant units: {self.settings['n_significant']} / "
+            f"{self.settings['n_units']}"
+        )
+        lines += self.extra_txt[2:]
+        lines += ["---", self.SIGNIF_CODES, "=" * width]
+        return "\n".join(lines)
+
+    def as_latex(self) -> str:
+        """Return the summary as a LaTeX table (uses ``booktabs``)."""
+
+        def cell(key: str, value: float) -> str:
+            if not np.isfinite(value):
+                return r"$\infty$" if value > 0 else r"$-\infty$"
+            return f"{value:.2f}" if key == "zscore" else f"{value:.4f}"
+
+        cols = self._columns()
+        lines = [
+            r"\begin{table}",
+            r"\centering",
+            r"\caption{" + _latex_escape(self.title) + "}",
+            r"\begin{tabular}{l" + "r" * len(cols) + "l}",
+            r"\toprule",
+        ]
+        for text in self._settings_lines():
+            lines.append(r"\multicolumn{" + str(len(cols) + 2) + "}{l}{"
+                         + _latex_escape(text) + r"} \\")
+        lines.append(r"\midrule")
+        lines.append(" & ".join([self._unit_label()] + [label for _, label, _ in cols]
+                                + ["Sig"]) + r" \\")
+        lines.append(r"\midrule")
+        stars = self._stars()
+        for i, name in enumerate(self._unit_names()):
+            row = [_latex_escape(name)] + [cell(key, v[i]) for key, _, v in cols]
+            lines.append(" & ".join(row + [stars[i]]) + r" \\")
+        lines.append(r"\bottomrule")
+        lines.append(r"\end{tabular}")
+        notes = [f"Significant units: {self.settings['n_significant']} / "
+                 f"{self.settings['n_units']}."] + self.extra_txt
+        lines.append(r"\par\smallskip{\footnotesize "
+                     + r" \\ ".join(_latex_escape(t) for t in notes) + "}")
+        lines.append(r"\end{table}")
+        return "\n".join(lines)
+
+    def as_html(self) -> str:
+        """Return the summary as an HTML table."""
+
+        def cell(key: str, value: float) -> str:
+            if not np.isfinite(value):
+                return "inf" if value > 0 else "-inf"
+            return f"{value:.2f}" if key == "zscore" else f"{value:.4f}"
+
+        cols = self._columns()
+        out = [f"<h4>{_html_escape(self.title)}</h4>", "<table>"]
+        for text in self._settings_lines():
+            label, value = text.split(": ", 1)
+            out.append(f"<tr><th>{_html_escape(label)}</th>"
+                       f"<td>{_html_escape(value)}</td></tr>")
+        out += ["</table>", "<table>", "<tr><th>" + self._unit_label() + "</th>"
+                + "".join(f"<th>{label}</th>" for _, label, _ in cols)
+                + "<th>Sig</th></tr>"]
+        stars = self._stars()
+        for i, name in enumerate(self._unit_names()):
+            out.append(
+                f"<tr><th>{_html_escape(name)}</th>"
+                + "".join(f"<td>{cell(key, v[i])}</td>" for key, _, v in cols)
+                + f"<td>{stars[i]}</td></tr>"
+            )
+        out.append("</table>")
+        notes = [f"Significant units: {self.settings['n_significant']} / "
+                 f"{self.settings['n_units']}"] + self.extra_txt + [self.SIGNIF_CODES]
+        out += [f"<p>{_html_escape(t)}</p>" for t in notes]
+        return "\n".join(out)
+
+    def as_csv(self) -> str:
+        """Return the results table as comma-separated text."""
+        cols = self._columns()
+        lines = [",".join([self._unit_label().lower()] + [k for k, _, _ in cols]
+                          + ["reject_null"])]
+        reject = self.conf_int_results.get_reject_null()
+        for i, name in enumerate(self.conf_int_results.names):
+            name = str(name)
+            if any(c in name for c in ',"\n'):
+                name = '"' + name.replace('"', '""') + '"'
+            lines.append(",".join([name] + [repr(float(v[i])) for _, _, v in cols]
+                                  + [str(bool(reject[i]))]))
+        return "\n".join(lines)
+
+    # ------------------------------------------------------------------
+    # Printing
+    # ------------------------------------------------------------------
+    def __str__(self) -> str:
+        return self.as_text()
+
+    def __repr__(self) -> str:
+        # As statsmodels' Summary: the class, then the text in triple quotes.
+        return str(type(self)) + '\n"""\n' + self.as_text() + '\n"""'
+
+    def _repr_html_(self) -> str:  # Jupyter
+        return self.as_html()

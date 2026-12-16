@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 ### Changed
+- **``summary()`` returns a ``FeatureImportanceSummary`` object** instead of
+  printing the table and returning ``None`` (or a string with
+  ``print_output=False``), following the summary classes of statsmodels.
+  ``print(s)`` shows the same table as before; the settings of the inference
+  are in the dictionary ``s.settings`` and its results in
+  ``s.conf_int_results``, ``s.tables`` holds both as pandas data frames
+  (``tables[0]`` settings, ``tables[1]`` results), and ``s.extra_txt`` the
+  notes printed below the table. ``as_text()``,
+  ``as_latex()``, ``as_html()`` and ``as_csv()`` export the table, and
+  Jupyter displays it as HTML. **Breaking:** ``print_output`` was removed;
+  passing it raises ``TypeError``, and scripts must call
+  ``print(explainer.summary(...))`` to display the table.
 - **Inference output states its null hypothesis**: ``conf_int()`` tests
   ``H0: phi <= m`` and its intervals are for ``phi``, but the output did not
   show ``m`` beside them, so an interval above 0 with ``p = 0.5`` looked

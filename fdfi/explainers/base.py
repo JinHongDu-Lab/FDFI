@@ -6,13 +6,19 @@ methods, plus shared inference (conf_int/summary/group_importance) and
 diagnostics logic used by all Explainer subclasses.
 """
 
+import inspect
+
 import numpy as np
 from typing import Optional, Union, Callable, Any, Tuple
 from scipy import stats
 from ..utils import compute_latent_independence, compute_mmd
 from ..inference import group_scores, wald_inference
 from ..losses import brier, resolve_loss, squared_error
-from ..results import ConfIntResults, ExplanationResults
+from ..results import (
+    ConfIntResults,
+    ExplanationResults,
+    FeatureImportanceSummary,
+)
 
 
 class Explainer:
@@ -524,33 +530,34 @@ class Explainer:
             verbose=verbose,
         )
 
-    def summary(
-        self, alpha: float = 0.05, print_output: bool = True, **kwargs
-    ) -> Optional[str]:
+    def summary(self, alpha: float = 0.05, **kwargs) -> FeatureImportanceSummary:
         """
-        Print a formatted feature importance summary table.
+        Summarize the inference of the most recent importance result.
 
-        Computes confidence intervals via :meth:`conf_int` and formats the
-        results as a human-readable table.  Supports both individual-feature
-        and group-level summaries, as well as multiple-testing correction.
+        Computes confidence intervals and tests with :meth:`conf_int` and
+        returns them in a :class:`~fdfi.results.FeatureImportanceSummary`,
+        as the summary classes of statsmodels do. ``print()`` shows the
+        formatted table; ``.settings`` holds the settings of the inference
+        and ``.conf_int_results`` its results, ``.tables`` holds both as
+        pandas data frames (``tables[0]`` and ``tables[1]``), and the table
+        can be exported with ``as_text()``, ``as_latex()``, ``as_html()``
+        and ``as_csv()``.
 
         Parameters
         ----------
         alpha : float, default=0.05
             Significance level passed to :meth:`conf_int`.
-        print_output : bool, default=True
-            If ``True``, print the table to stdout.
         **kwargs
             All keyword arguments are forwarded to :meth:`conf_int`.  Common
             options include:
 
             - ``target`` (``'X'`` or ``'Z'``) — which feature space to report.
             - ``groups`` — dict, 1-D array, or binary DataFrame for group-level
-              summaries (new in 0.0.5).
+              summaries.
             - ``multitest_method`` — e.g. ``'bonferroni'``, ``'fdr_bh'`` for
-              multiple-testing correction (new in 0.0.5).
+              multiple-testing correction.
             - ``threshold_null`` — zero out negative-mean UEIFs before group
-              aggregation (new in 0.0.5).
+              aggregation.
             - ``var_floor_method``, ``var_floor_c``, ``var_floor_quantile``
             - ``margin``, ``margin_method``, ``margin_quantile``
             - ``alternative`` (``'two-sided'``, ``'greater'``, ``'less'``)
@@ -558,33 +565,65 @@ class Explainer:
 
         Returns
         -------
-        None or str
-            ``None`` when ``print_output=True`` (the table is printed to stdout).
-            The formatted table as a string when ``print_output=False``.
+        FeatureImportanceSummary
+            The settings and results of the inference, with a printed form.
 
         Examples
         --------
         Individual-feature summary::
 
             explainer(X_test, y=y_test)
-            explainer.summary(alpha=0.05, target="X")
+            s = explainer.summary(alpha=0.05, target="X")
+            print(s)
+            s.settings["margin"]          # the margin m of H0: phi <= m
+            s.conf_int_results            # ConfIntResults behind the table
+            s.tables[1]                   # results table as a DataFrame
+            s.as_latex()
 
         Group-level summary with Bonferroni correction::
 
-            explainer.summary(
+            print(explainer.summary(
                 alpha=0.05,
                 target="X",
                 groups=df_groups,
                 threshold_null=True,
                 multitest_method="bonferroni",
-            )
+            ))
         """
-        results = self.conf_int(alpha=alpha, **kwargs)
-        text = self._format_summary(results, alpha)
-        if print_output:
-            print(text)
-            return None
-        return text
+        if "print_output" in kwargs:
+            raise TypeError(
+                "summary() no longer prints or takes print_output; it returns a "
+                "FeatureImportanceSummary. Use print(explainer.summary(...)) to "
+                "display it and .as_text() for the text."
+            )
+        bound = inspect.signature(self.conf_int).bind(alpha=alpha, **kwargs)
+        bound.apply_defaults()
+        args = bound.arguments
+        ci = self.conf_int(**args)
+        null, rule = ci._null_hypothesis()
+        settings = {
+            "method": type(self).__name__,
+            "target": args["target"],
+            "unit": "group" if ci.get_groups() is not None else "feature",
+            "n_units": len(ci.get_score()),
+            "alpha": args["alpha"],
+            "alternative": args["alternative"],
+            "multitest_method": args["multitest_method"],
+            "null_hypothesis": null,
+            "decision_rule": rule,
+            "margin": float(ci.get_margin()),
+            "margin_rule": ci.get_margin_method(),
+            "margin_method": args["margin_method"],
+            "margin_quantile": args["margin_quantile"],
+            "var_floor_method": args["var_floor_method"],
+            "var_floor_c": args["var_floor_c"],
+            "var_floor_quantile": args["var_floor_quantile"],
+            "threshold_null": (
+                args["threshold_null"] if ci.get_groups() is not None else None
+            ),
+            "n_significant": int(np.sum(ci.get_reject_null())),
+        }
+        return FeatureImportanceSummary(ci, settings)
 
     # ------------------------------------------------------------------
     # Group importance
@@ -653,62 +692,6 @@ class Explainer:
             "pvalue": results.get_pvalue(),
         }
 
-
-    def _format_summary(self, results: ConfIntResults, alpha: float) -> str:
-        multitest_method = results.get_multitest_method()
-        pvalues = (
-            results.get_pvalue_adj() if multitest_method else results.get_pvalue()
-        )
-        marked = set(np.asarray(results.get_margin_units()).tolist())
-        names = [
-            f"{name} (m)" if i in marked else str(name)
-            for i, name in enumerate(results.names)
-        ]
-        unit_label = "Group" if results.get_groups() is not None else "Feature"
-        w = max([len(unit_label)] + [len(name) for name in names])
-        pval_label = "Adj P-val" if multitest_method else "P-value"
-        header = (
-            f"{unit_label:<{w}} {'Estimate':>9} {'Std Err':>9} {'CI Lower':>9} "
-            f"{'CI Upper':>9} {'z':>7} {pval_label:>9} {'Sig':>4}"
-        )
-        width = max(len(header), 60)
-        null, rule = results._null_hypothesis()
-
-        lines = ["=" * width, "Feature Importance Results", "=" * width]
-        lines.append(f"Method: {self.__class__.__name__}")
-        lines.append(f"Number of units: {len(results.get_score())}")
-        lines.append(f"Significance level: {alpha}")
-        lines.append(f"Alternative: {results.get_alternative()}")
-        if multitest_method:
-            lines.append(f"Multiple testing: {multitest_method}")
-        lines += [null, rule, "-" * width, header, "-" * width]
-
-        def bound(value: float) -> str:
-            return f"{value:>9.4f}" if np.isfinite(value) else f"{value:>9}"
-
-        for i, name in enumerate(names):
-            pval = pvalues[i]
-            sig = (
-                "***"
-                if pval < 0.01
-                else ("**" if pval < 0.05 else ("*" if pval < 0.1 else ""))
-            )
-            lines.append(
-                f"{name:<{w}} {results.get_score()[i]:>9.4f} "
-                f"{results.get_se()[i]:>9.4f} {bound(results.get_ci_lower()[i])} "
-                f"{bound(results.get_ci_upper()[i])} "
-                f"{results.get_zscore()[i]:>7.2f} {pval:>9.4f} {sig:>4}"
-            )
-
-        lines.append("=" * width)
-        n_sig = np.sum(results.get_reject_null())
-        lines.append(f"Significant units: {n_sig} / {len(results.get_score())}")
-        if marked:
-            lines.append("(m) The estimate of this unit is m, so its z is 0.")
-        lines.append("---")
-        lines.append("Signif. codes:  0 '***' 0.01 '**' 0.05 '*' 0.1 ' ' 1")
-        lines.append("=" * width)
-        return "\n".join(lines)
 
     def _log(self, message: str, level: str = "INFO") -> None:
         """Consistent, verbosity-aware logging with unified style."""

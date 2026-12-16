@@ -173,18 +173,107 @@ class TestExplainerRepr:
 
 
 class TestSummaryOutput:
-    def test_summary_prints_once_and_returns_none(self, fitted_ot, capsys):
+    """summary() returns a FeatureImportanceSummary, as statsmodels does."""
+
+    def test_summary_returns_object_and_prints_nothing(self, fitted_ot, capsys):
+        from fdfi import FeatureImportanceSummary
+
         explainer, _ = fitted_ot
-        out = explainer.summary(alpha=0.05)
-        assert out is None
+        s = explainer.summary(alpha=0.05)
+        assert s is not None
+        assert isinstance(s, FeatureImportanceSummary)
+        assert capsys.readouterr().out == ""
+
+    def test_print_shows_table_once(self, fitted_ot, capsys):
+        explainer, _ = fitted_ot
+        s = explainer.summary(alpha=0.05)
+        print(s)
         printed = capsys.readouterr().out
         assert printed.count("Feature Importance Results") == 1
+        assert str(s) == s.as_text()
+        text = repr(s)
+        assert text.startswith("<class 'fdfi.results.FeatureImportanceSummary'>")
+        assert s.as_text() in text
 
-    def test_summary_returns_string_when_not_printing(self, fitted_ot, capsys):
+    def test_settings_match_conf_int(self, fitted_ot):
         explainer, _ = fitted_ot
-        text = explainer.summary(alpha=0.05, print_output=False)
-        assert isinstance(text, str) and "Feature Importance Results" in text
-        assert capsys.readouterr().out == ""
+        kwargs = dict(alpha=0.1, alternative="greater", margin_method="fixed",
+                      margin=0.01, var_floor_method="fixed", var_floor_c=0.2,
+                      multitest_method="holm")
+        s = explainer.summary(**kwargs)
+        ci = explainer.conf_int(**kwargs)
+        for key, expected in kwargs.items():
+            assert s.settings[key] == expected
+        assert s.settings["margin_rule"] == "fixed"
+        assert s.settings["method"] == "OTExplainer"
+        assert s.settings["n_units"] == len(ci.get_score())
+        assert s.settings["n_significant"] == int(ci.get_reject_null().sum())
+        assert s.settings["threshold_null"] is None
+        assert s.settings["null_hypothesis"] == s.extra_txt[0]
+        assert isinstance(s.conf_int_results, type(ci))
+        for getter in ("get_score", "get_se", "get_ci_lower", "get_pvalue_adj"):
+            np.testing.assert_array_equal(
+                getattr(s.conf_int_results, getter)(), getattr(ci, getter)()
+            )
+        settings, table = s.tables
+        assert dict(settings["value"]) == s.settings
+        np.testing.assert_array_equal(table["pvalue_adj"].to_numpy(), ci.get_pvalue_adj())
+
+    def test_tables_hold_settings_and_results(self, fitted_ot):
+        explainer, _ = fitted_ot
+        s = explainer.summary(multitest_method="fdr_bh")
+        settings, table = s.tables
+        ci = explainer.conf_int(multitest_method="fdr_bh")
+        assert settings.loc["multitest_method", "value"] == "fdr_bh"
+        assert settings.loc["margin", "value"] == ci.get_margin()
+        assert s.extra_txt[0].startswith("H0: phi <= m")
+        assert list(table.columns) == [
+            "estimate", "se", "ci_lower", "ci_upper", "zscore", "pvalue_adj",
+            "reject_null", "signif",
+        ]
+        np.testing.assert_array_equal(table["estimate"].to_numpy(), ci.get_score())
+        np.testing.assert_array_equal(table["pvalue_adj"].to_numpy(), ci.get_pvalue_adj())
+        assert table.index.name == "feature"
+
+    def test_group_summary(self, fitted_ot):
+        explainer, _ = fitted_ot
+        groups = {"a_b": [0, 1], "c": [2]}
+        s = explainer.summary(groups=groups, threshold_null=False)
+        assert s.settings["unit"] == "group"
+        assert s.settings["threshold_null"] is False
+        assert s.conf_int_results.get_groups() == ["a_b", "c"]
+        assert list(s.tables[1].index) == ["a_b", "c"]
+        assert s.tables[1].index.name == "group"
+
+    def test_exports(self, fitted_ot):
+        explainer, _ = fitted_ot
+        s = explainer.summary(alternative="greater", groups={"a_b": [0, 1], "c": [2]})
+        latex = s.as_latex()
+        assert latex.startswith("\\begin{table}") and "\\toprule" in latex
+        assert "a\\_b" in latex and "$\\infty$" in latex
+        html = s.as_html()
+        assert "<table>" in html and s._repr_html_() == html
+        csv = s.as_csv().splitlines()
+        assert csv[0] == "group,estimate,se,ci_lower,ci_upper,zscore,pvalue,reject_null"
+        assert len(csv) == 3
+
+    def test_print_output_is_rejected(self, fitted_ot):
+        explainer, _ = fitted_ot
+        with pytest.raises(TypeError, match="no longer prints"):
+            explainer.summary(print_output=False)
+
+    def test_text_works_without_pandas(self, fitted_ot, monkeypatch):
+        import sys
+
+        explainer, _ = fitted_ot
+        s = explainer.summary()
+        monkeypatch.setitem(sys.modules, "pandas", None)
+        assert "Feature Importance Results" in s.as_text()
+        assert s.settings["alternative"] == "two-sided"
+        s.conf_int_results.get_pvalue()
+        s.as_latex(), s.as_html(), s.as_csv()
+        with pytest.raises(ImportError, match="pip install pandas"):
+            s.tables
 
 
 class TestResultEdgeCases:

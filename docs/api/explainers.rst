@@ -30,10 +30,14 @@ The following methods are available on all working explainer classes
     ``significant()`` methods. See
     :doc:`../user_guide/statistical_inference` for detailed usage.
 
-``summary(alpha=0.05, print_output=True, **kwargs)``
-    Print a tabular summary of feature importances, standard errors, and
-    significance, returning ``None``. Returns the table as a string only when
-    ``print_output=False``.
+``summary(alpha=0.05, **kwargs)``
+    Return a ``FeatureImportanceSummary`` of the inference computed by
+    ``conf_int(**kwargs)``. ``print()`` shows the table of importances,
+    standard errors, intervals and tests; ``.settings`` (a dictionary) and
+    ``.conf_int_results`` (a ``ConfIntResults``) give the settings and
+    results of the inference, ``.tables`` gives both as pandas data frames,
+    and ``as_text()``,
+    ``as_latex()``, ``as_html()`` and ``as_csv()`` export the table.
 
 ``diagnose(X_orig=None, Z_full=None, report_title='')``
     (Re-)compute latent independence (dCor) and distribution fidelity (MMD)
@@ -58,6 +62,9 @@ Calling ``to_frame()`` requires pandas, imported only when this method is used.
 .. autoclass:: fdfi.results.ConfIntResults
    :members:
    :show-inheritance:
+
+.. autoclass:: fdfi.results.FeatureImportanceSummary
+   :members:
 
 Loss Functions
 --------------
@@ -310,7 +317,7 @@ intervals even when the sample size is small.
    )
    results = cf()               # cross-fit on X_background
    ci = cf.conf_int(alpha=0.05)
-   cf.summary()
+   print(cf.summary())
 
 **Example — using a custom sklearn splitter:**
 

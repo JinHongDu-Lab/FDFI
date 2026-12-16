@@ -83,7 +83,12 @@ pvalues = ci.get_pvalue()
 
 # With multiple testing correction (e.g., FDR control)
 ci_fdr = explainer.conf_int(multitest_method="fdr_bh")
-explainer.summary(multitest_method="fdr_bh")
+summary = explainer.summary(multitest_method="fdr_bh")
+print(summary)                      # formatted table
+summary.settings["margin"]          # settings of the inference (here the margin m)
+summary.conf_int_results            # ConfIntResults behind the table
+summary.tables[1]                   # results table as a pandas DataFrame
+summary.as_latex()                  # also as_text(), as_html(), as_csv()
 ```
 
 Result objects expose their values through `get_*()` methods, such as

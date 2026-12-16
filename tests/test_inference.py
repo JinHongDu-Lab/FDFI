@@ -76,7 +76,7 @@ def test_summary_states_null_and_marks_margin_unit(ot_data):
     explainer(X, y=y)
     groups = {"signal": [0, 1], "x2": [2], "x3": [3], "x4": [4]}
     text = explainer.summary(groups=groups, margin_method="gap",
-                             alternative="greater", print_output=False)
+                             alternative="greater").as_text()
     ci = explainer.conf_int(groups=groups, margin_method="gap", alternative="greater")
     marked = ci.names[ci.get_margin_units()[0]]
     assert f"m = {ci.get_margin():.4f} (gap rule, chosen from the estimates)" in text
@@ -84,10 +84,10 @@ def test_summary_states_null_and_marks_margin_unit(ot_data):
     assert f"{marked} (m)" in text
     assert "(m) The estimate of this unit is m, so its z is 0." in text
 
-    text = explainer.summary(print_output=False)
+    text = explainer.summary().as_text()
     assert "H0: phi <= m, m = 0 (fixed at 0 by the automatic rule" in text
     assert "(m)" not in text
-    text = explainer.summary(multitest_method="bonferroni", print_output=False)
+    text = explainer.summary(multitest_method="bonferroni").as_text()
     assert "A unit is significant when its adjusted p-value is below 0.05." in text
 
 

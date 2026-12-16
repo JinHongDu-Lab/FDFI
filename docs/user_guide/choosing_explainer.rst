@@ -287,7 +287,7 @@ are critical
    )
    results = cf()          # cross-fit on X_background
    ci = cf.conf_int(alpha=0.05)
-   cf.summary()
+   print(cf.summary())
 
    # RepeatedKFold for lower-variance estimates
    cf = Crossfitting(

@@ -165,10 +165,10 @@ ci_X = eot_explainer.conf_int(target="X")
 ci_Z = eot_explainer.conf_int(target="Z")
 
 print("=== X-space feature summary ===")
-eot_explainer.summary(target="X")
+print(eot_explainer.summary(target="X"))
 
 print("\n=== Z-space feature summary ===")
-eot_explainer.summary(target="Z")
+print(eot_explainer.summary(target="Z"))
 
 # Group-level inference
 group_ci = eot_explainer.conf_int(
@@ -186,19 +186,19 @@ res_df = (
 res_df.to_csv(OUT_DIR / "case1_group_results_X.csv", index=False)
 
 print("=== X-space group summary ===")
-eot_explainer.summary(
+print(eot_explainer.summary(
     target="X",
     groups=df_groups,
     threshold_null=True,
     multitest_method="bonferroni",
-)
+))
 print("\n=== Z-space group summary ===")
-eot_explainer.summary(
+print(eot_explainer.summary(
     target="Z",
     groups=df_groups,
     threshold_null=True,
     multitest_method="bonferroni",
-)
+))
 
 # Group labels
 group_mapping = pd.DataFrame({
