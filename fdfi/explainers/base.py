@@ -2,23 +2,16 @@
 Base Explainer class for DFI.
 
 Provides the interface for computing feature importance using disentangled
-methods, plus shared inference (conf_int/summary/group_importance) and
-diagnostics logic used by all Explainer subclasses.
+methods, plus shared diagnostics logic used by all Explainer subclasses.
+Inference (``conf_int()``, ``summary()``) is a method of the
+:class:`~fdfi.results.ExplanationResults` returned by each call.
 """
 
-import inspect
-
 import numpy as np
-from typing import Optional, Union, Callable, Any, Tuple
-from scipy import stats
+from typing import Optional, Callable, Any, Tuple
 from ..utils import compute_latent_independence, compute_mmd
-from ..inference import group_scores, wald_inference
 from ..losses import brier, resolve_loss, squared_error
-from ..results import (
-    ConfIntResults,
-    ExplanationResults,
-    FeatureImportanceSummary,
-)
+from ..results import ExplanationResults
 
 
 class Explainer:
@@ -26,9 +19,10 @@ class Explainer:
     Base class for DFI explainers.
     
     This class provides the interface for computing feature importance
-    using disentangled methods, similar to SHAP explainers.
-    It also provides post-hoc confidence intervals via `conf_int()` and
-    formatted summaries via `summary()`.
+    using disentangled methods, similar to SHAP explainers. Calling an
+    explainer returns an :class:`~fdfi.results.ExplanationResults`, whose
+    ``conf_int()`` and ``summary()`` methods give confidence intervals and
+    a formatted summary for that call.
     
     Parameters
     ----------
@@ -82,10 +76,9 @@ class Explainer:
         self.model = model
         self.data = data
         self.kwargs = kwargs
-        self._last_results = None
+        # Number of observations of the last call, shown when printed; the
+        # results of each call are held only by its ExplanationResults.
         self._last_n = None
-        self.ueifs_X = None
-        self.ueifs_Z = None
         self.verbose = kwargs.get("verbose", False)
         # Loss used to define feature importance. ``None`` → squared error,
         # which reduces the DFI score to the classic difference of L2 residuals.
@@ -119,10 +112,6 @@ class Explainer:
             )
             print("Training flow model for disentanglement...")
             self.flow_engine.fit(num_steps=kwargs.get("num_steps", 5000))
-
-    def _cache_results(self, results: dict, n: int) -> None:
-        self._last_results = results
-        self._last_n = n
 
     # ------------------------------------------------------------------
     # Gaussian geometry (OTExplainer, EOTExplainer)
@@ -191,11 +180,15 @@ class Explainer:
 
     def _explain(self, X: np.ndarray, y: Optional[np.ndarray]) -> ExplanationResults:
         """Shared ``__call__``: aggregate the per-sample UEIFs of ``X``."""
-        self.ueifs_X, self.ueifs_Z = self._ueifs(X, y)
-        results = self._moments(self.ueifs_X, self.ueifs_Z)
+        ueifs_X, ueifs_Z = self._ueifs(X, y)
+        results = self._moments(ueifs_X, ueifs_Z)
+        results.update(ueifs_X=ueifs_X, ueifs_Z=ueifs_Z)
         n = X.shape[0]
-        self._cache_results(results, n)
-        return ExplanationResults(results, explainer_name=type(self).__name__, n=n)
+        self._last_n = n
+        return ExplanationResults(
+            results, explainer_name=type(self).__name__, n=n,
+            method=getattr(self, "method", None),
+        )
 
     # ------------------------------------------------------------------
     # Printing
@@ -236,15 +229,14 @@ class Explainer:
                 f"{diag.get('latent_independence_label')}, distribution fidelity "
                 f"{diag.get('distribution_fidelity_label')}"
             )
-        if getattr(self, "_last_results", None) is None:
+        if getattr(self, "_last_n", None) is None:
             lines.append(
                 "  Status: not yet applied; call explainer(X) to compute importance"
             )
         else:
             lines.append(
                 f"  Status: importance computed on {getattr(self, '_last_n', None)} "
-                "samples; "
-                "see .conf_int() or .summary()"
+                "samples; call .conf_int() or .summary() on the returned results"
             )
         return lines
 
@@ -381,317 +373,6 @@ class Explainer:
         # Sobol-CPI estimates the restricted prediction by averaging the
         # counterfactual predictions before evaluating the loss.
         return loss(ref, m) - base
-
-
-    def conf_int(
-        self,
-        alpha: float = 0.05,
-        target: str = "X",
-        groups: Optional[Union[dict, np.ndarray, Any]] = None,
-        threshold_null: bool = True,
-        multitest_method: Optional[str] = None,
-        var_floor_c: float = 0.1,
-        var_floor_method: str = "mixture",
-        var_floor_quantile: float = 0.95,
-        margin: float = 0.0,
-        margin_method: str = "auto",
-        margin_quantile: float = 0.95,
-        alternative: str = "two-sided",
-        verbose: bool = False,
-    ) -> ConfIntResults:
-        """
-        Compute confidence intervals and significance statistics for feature importance.
-
-        If `groups` is provided, computes importance and uncertainty at the group level.
-
-        Parameters
-        ----------
-        alpha : float, default=0.05
-            Significance level.
-        target : str, default='X'
-            Which space to use: 'X' (original) or 'Z' (latent).
-        groups : dict, numpy.ndarray, or pandas.DataFrame, optional
-            Group assignment for features. Accepts:
-            - ``dict``: ``{group_name: [feature_indices]}``
-            - ``numpy.ndarray``: 1-D array of length *d* with group labels.
-            - ``pandas.DataFrame``: binary indicator matrix (features x groups).
-        threshold_null : bool, default=True
-            Zero out per-feature uncentered UEIFs with negative mean before summing.
-        multitest_method : str, optional
-            Multiple testing correction method. Supports methods from 
-            ``statsmodels.stats.multitest.multipletests``, e.g., 'bonferroni', 
-            'holm', 'fdr_bh' (Benjamini-Hochberg), 'fdr_by'.
-        var_floor_c : float, default=0.1
-            Constant for the variance floor.
-        var_floor_method : str, default='mixture'
-            Method for variance floor calculation ('mixture' or 'fixed').
-        var_floor_quantile : float, default=0.95
-            Quantile for the 'mixture' variance floor method.
-        margin : float, default=0.0
-            Margin ``m`` of the null hypothesis ``H0: phi <= m`` when
-            ``margin_method='fixed'``.
-        margin_method : str, default='auto'
-            How ``m`` is set: 'fixed' uses ``margin``; 'gap' and 'mixture'
-            choose it from the estimates (the top of the cluster of small
-            estimates, by the largest log-scale gap or a two-component
-            mixture); 'auto' uses ``m = 0`` with fewer than 10 units, 'gap'
-            with fewer than 30 and 'mixture' otherwise. Importance is a
-            quadratic functional, so Wald inference is not valid near zero;
-            testing a practical null ``phi <= m`` makes it conservative there.
-            A margin chosen from the estimates is exploratory: the intervals
-            and p-values do not account for its selection, and under the gap
-            rule the unit whose estimate equals ``m`` has z-statistic 0
-            (``get_margin_units()``). Prespecify ``m`` for confirmatory use.
-        margin_quantile : float, default=0.95
-            Quantile for the 'mixture' margin method.
-        alternative : str, default='two-sided'
-            Interval type ('two-sided', 'greater', or 'less'). With
-            'two-sided' and 'greater', a unit is significant when its interval
-            lies above ``m``, testing ``H0: phi <= m``; the two-sided p-value
-            is ``min(1, 2 * P(Z > zscore))``, which is below ``alpha`` exactly
-            when the two-sided interval lies above ``m``. With 'less', it is
-            significant when its interval lies below ``m``. The intervals are
-            for ``phi``; compare them with ``m``, not with 0.
-        verbose : bool, default=False
-            Whether to print debug information.
-
-        Returns
-        -------
-        ConfIntResults
-            Inference results with ``get_*()`` accessors,
-            ``to_frame()`` and ``significant()``. Fields include (arrays of
-            length *d* or *G*):
-
-            - ``'score'``: estimated feature importance (mean UEIF).
-            - ``'se'``: standard error of the mean UEIF (after variance floor).
-            - ``'zscore'``: signed z-statistic ``(score - margin) / se``.
-            - ``'ranking'``: integer rank by descending z-score (1 = most important).
-            - ``'ci_lower'``: lower confidence interval bound.
-            - ``'ci_upper'``: upper confidence interval bound.
-            - ``'reject_null'``: boolean array, True where null is rejected.
-            - ``'pvalue'``: p-value for the test described under ``alternative``.
-            - ``'margin'``: null hypothesis margin ``m`` used.
-            - ``'margin_method'``: rule that set it ('fixed', 'gap' or
-              'mixture').
-            - ``'margin_units'``: indices of the units whose estimate equals
-              ``m`` under the gap rule (empty otherwise).
-            - ``'alternative'``: alternative hypothesis string.
-
-            Additional fields available when applicable:
-
-            - ``'groups'``: list of group names (when ``groups`` is provided).
-            - ``'pvalue_adj'``: multiple-testing-adjusted p-values (when
-              ``multitest_method`` is provided).
-        """
-        if groups is not None:
-            ueifs = self.ueifs_Z if target == "Z" else self.ueifs_X
-            if ueifs is None:
-                raise ValueError(
-                    "Per-sample UEIFs not available. Run the explainer first."
-                )
-            n = ueifs.shape[0]
-            if n < 2:
-                raise ValueError(
-                    "conf_int() needs at least two explained observations."
-                )
-            # Crossfitting scales its standard errors by sqrt(n (K-1)/K);
-            # group standard errors use the same scale as feature ones.
-            root_n = getattr(self, "_group_root_n", None) or np.sqrt(n)
-            names, phi_hat, se_raw = group_scores(
-                ueifs, groups, threshold_null, root_n
-            )
-        else:
-            if self._last_results is None:
-                raise ValueError("Run the explainer first to compute scores.")
-            n = getattr(self, "_last_n", None) or 0
-            if n < 2:
-                raise ValueError(
-                    "conf_int() needs at least two explained observations."
-                )
-            names = None
-            phi_hat = self._last_results["phi_Z" if target == "Z" else "phi_X"]
-            se_raw = self._last_results["se_Z" if target == "Z" else "se_X"]
-
-        return wald_inference(
-            phi_hat,
-            se_raw,
-            n,
-            alpha=alpha,
-            groups=names,
-            multitest_method=multitest_method,
-            var_floor_c=var_floor_c,
-            var_floor_method=var_floor_method,
-            var_floor_quantile=var_floor_quantile,
-            margin=margin,
-            margin_method=margin_method,
-            margin_quantile=margin_quantile,
-            alternative=alternative,
-            target=target,
-            verbose=verbose,
-        )
-
-    def summary(self, alpha: float = 0.05, **kwargs) -> FeatureImportanceSummary:
-        """
-        Summarize the inference of the most recent importance result.
-
-        Computes confidence intervals and tests with :meth:`conf_int` and
-        returns them in a :class:`~fdfi.results.FeatureImportanceSummary`,
-        as the summary classes of statsmodels do. ``print()`` shows the
-        formatted table; ``.settings`` holds the settings of the inference
-        and ``.conf_int_results`` its results, ``.tables`` holds both as
-        pandas data frames (``tables[0]`` and ``tables[1]``), and the table
-        can be exported with ``as_text()``, ``as_latex()``, ``as_html()``
-        and ``as_csv()``.
-
-        Parameters
-        ----------
-        alpha : float, default=0.05
-            Significance level passed to :meth:`conf_int`.
-        **kwargs
-            All keyword arguments are forwarded to :meth:`conf_int`.  Common
-            options include:
-
-            - ``target`` (``'X'`` or ``'Z'``) — which feature space to report.
-            - ``groups`` — dict, 1-D array, or binary DataFrame for group-level
-              summaries.
-            - ``multitest_method`` — e.g. ``'bonferroni'``, ``'fdr_bh'`` for
-              multiple-testing correction.
-            - ``threshold_null`` — zero out negative-mean UEIFs before group
-              aggregation.
-            - ``var_floor_method``, ``var_floor_c``, ``var_floor_quantile``
-            - ``margin``, ``margin_method``, ``margin_quantile``
-            - ``alternative`` (``'two-sided'``, ``'greater'``, ``'less'``)
-            - ``verbose``
-
-        Returns
-        -------
-        FeatureImportanceSummary
-            The settings and results of the inference, with a printed form.
-
-        Examples
-        --------
-        Individual-feature summary::
-
-            explainer(X_test, y=y_test)
-            s = explainer.summary(alpha=0.05, target="X")
-            print(s)
-            s.settings["margin"]          # the margin m of H0: phi <= m
-            s.conf_int_results            # ConfIntResults behind the table
-            s.tables[1]                   # results table as a DataFrame
-            s.as_latex()
-
-        Group-level summary with Bonferroni correction::
-
-            print(explainer.summary(
-                alpha=0.05,
-                target="X",
-                groups=df_groups,
-                threshold_null=True,
-                multitest_method="bonferroni",
-            ))
-        """
-        if "print_output" in kwargs:
-            raise TypeError(
-                "summary() no longer prints or takes print_output; it returns a "
-                "FeatureImportanceSummary. Use print(explainer.summary(...)) to "
-                "display it and .as_text() for the text."
-            )
-        bound = inspect.signature(self.conf_int).bind(alpha=alpha, **kwargs)
-        bound.apply_defaults()
-        args = bound.arguments
-        ci = self.conf_int(**args)
-        null, rule = ci._null_hypothesis()
-        settings = {
-            "method": type(self).__name__,
-            "target": args["target"],
-            "unit": "group" if ci.get_groups() is not None else "feature",
-            "n_units": len(ci.get_score()),
-            "alpha": args["alpha"],
-            "alternative": args["alternative"],
-            "multitest_method": args["multitest_method"],
-            "null_hypothesis": null,
-            "decision_rule": rule,
-            "margin": float(ci.get_margin()),
-            "margin_rule": ci.get_margin_method(),
-            "margin_method": args["margin_method"],
-            "margin_quantile": args["margin_quantile"],
-            "var_floor_method": args["var_floor_method"],
-            "var_floor_c": args["var_floor_c"],
-            "var_floor_quantile": args["var_floor_quantile"],
-            "threshold_null": (
-                args["threshold_null"] if ci.get_groups() is not None else None
-            ),
-            "n_significant": int(np.sum(ci.get_reject_null())),
-        }
-        return FeatureImportanceSummary(ci, settings)
-
-    # ------------------------------------------------------------------
-    # Group importance
-    # ------------------------------------------------------------------
-
-    def group_importance(
-        self,
-        groups: Union[dict, np.ndarray, Any],
-        target: str = "X",
-        threshold_null: bool = True,
-        se_adjustment: float = 0.1,
-        alpha: float = 0.05,
-    ) -> dict:
-        """Compute group-level feature importance with uncertainty.
-
-        .. deprecated:: 0.0.5
-            Use :meth:`conf_int` with the ``groups`` argument instead.
-
-        Parameters
-        ----------
-        groups : dict, numpy.ndarray, or pandas.DataFrame
-            Group assignment for features. Accepts:
-
-            - ``dict``: ``{group_name: [feature_indices]}``
-            - ``numpy.ndarray``: 1-D array of length *d* with group labels.
-            - ``pandas.DataFrame``: binary indicator matrix (features × groups).
-        target : str, default='X'
-            Which space to aggregate: ``'X'`` or ``'Z'``.
-        threshold_null : bool, default=True
-            Zero out per-feature UEIFs with negative mean before summing.
-        se_adjustment : float, default=0.1
-            Finite-sample SE correction constant. Set to 0.0 to disable.
-        alpha : float, default=0.05
-            Significance level.
-
-        Returns
-        -------
-        dict
-            ``'groups'``, ``'importance'``, ``'se'``, ``'zscore'``, ``'pvalue'``
-            — each an array of length *G* (number of groups).
-        """
-        import warnings
-
-        warnings.warn(
-            "group_importance() is deprecated and will be removed in a future version. "
-            "Use conf_int(groups=...) instead.",
-            FutureWarning,
-            stacklevel=2,
-        )
-
-        # Map group_importance parameters to conf_int parameters
-        results = self.conf_int(
-            alpha=alpha,
-            target=target,
-            groups=groups,
-            threshold_null=threshold_null,
-            var_floor_c=se_adjustment,
-            var_floor_method="fixed",
-        )
-
-        return {
-            "groups": np.array(results.get_groups()),
-            "importance": results.get_score(),
-            "se": results.get_se(),
-            "zscore": results.get_zscore(),
-            "pvalue": results.get_pvalue(),
-        }
-
 
     def _log(self, message: str, level: str = "INFO") -> None:
         """Consistent, verbosity-aware logging with unified style."""

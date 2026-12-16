@@ -5,7 +5,7 @@ Overview
 --------
 
 The ``fdfi.inference`` module holds the Wald intervals and tests behind
-:meth:`~fdfi.explainers.Explainer.conf_int`. :func:`~fdfi.inference.conf_int`
+:meth:`~fdfi.results.ExplanationResults.conf_int`. :func:`~fdfi.inference.conf_int`
 applies the same tests to per-observation contributions computed outside an
 explainer, for example in a user-written cross-fitting loop:
 

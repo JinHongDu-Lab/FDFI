@@ -73,32 +73,32 @@ def test_ctg_clinical_groups_under_gap_and_auto_rules():
 def test_summary_states_null_and_marks_margin_unit(ot_data):
     X, y = ot_data
     explainer = OTExplainer(_model, X, nsamples=10, random_state=0, verbose=False)
-    explainer(X, y=y)
+    results = explainer(X, y=y)
     groups = {"signal": [0, 1], "x2": [2], "x3": [3], "x4": [4]}
-    text = explainer.summary(groups=groups, margin_method="gap",
-                             alternative="greater").as_text()
-    ci = explainer.conf_int(groups=groups, margin_method="gap", alternative="greater")
+    text = results.summary(groups=groups, margin_method="gap",
+                           alternative="greater").as_text()
+    ci = results.conf_int(groups=groups, margin_method="gap", alternative="greater")
     marked = ci.names[ci.get_margin_units()[0]]
     assert f"m = {ci.get_margin():.4f} (gap rule, chosen from the estimates)" in text
     assert "A unit is significant when its lower bound exceeds m." in text
     assert f"{marked} (m)" in text
     assert "(m) The estimate of this unit is m, so its z is 0." in text
 
-    text = explainer.summary().as_text()
+    text = results.summary().as_text()
     assert "H0: phi <= m, m = 0 (fixed at 0 by the automatic rule" in text
     assert "(m)" not in text
-    text = explainer.summary(multitest_method="bonferroni").as_text()
+    text = results.summary(multitest_method="bonferroni").as_text()
     assert "A unit is significant when its adjusted p-value is below 0.05." in text
 
 
-def test_conf_int_matches_explainer_groups(ot_data):
+def test_conf_int_matches_results_groups(ot_data):
     X, y = ot_data
     explainer = OTExplainer(_model, X, nsamples=10, random_state=0, verbose=False)
-    explainer(X, y=y)
+    results = explainer(X, y=y)
     groups = {"a": [0, 2], "b": [1, 3, 4]}
-    expected = explainer.conf_int(groups=groups, alternative="greater",
-                                  multitest_method="holm")
-    got = conf_int(explainer.ueifs_X, groups=groups, alternative="greater",
+    expected = results.conf_int(groups=groups, alternative="greater",
+                                multitest_method="holm")
+    got = conf_int(results.get_ueifs_X(), groups=groups, alternative="greater",
                    multitest_method="holm")
     assert got.names == expected.names
     for field in ("score", "se", "ci_lower", "pvalue", "pvalue_adj", "reject_null"):
@@ -110,12 +110,12 @@ def test_conf_int_matches_crossfitting(ot_data):
     X, y = ot_data
     cf = Crossfitting(_model, X, explainer_class=OTExplainer, cv=2, y=y,
                       nsamples=5, random_state=0)
-    cf()
+    results = cf()
     kw = dict(alternative="greater", margin_method="fixed",
               var_floor_method="fixed", var_floor_c=0.1)
-    expected = cf.conf_int(**kw)
+    expected = results.conf_int(**kw)
     # Crossfitting thresholds every feature, i.e. every feature is its own group.
-    got = conf_int(cf.ueifs_X, n_folds=2, groups=np.arange(X.shape[1]), **kw)
+    got = conf_int(results.get_ueifs_X(), n_folds=2, groups=np.arange(X.shape[1]), **kw)
     for field in ("score", "se", "pvalue", "reject_null"):
         np.testing.assert_allclose(getattr(got, f"get_{field}")(),
                                    getattr(expected, f"get_{field}")(), rtol=1e-12)

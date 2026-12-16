@@ -296,9 +296,8 @@ An optional **null-thresholding** step (``threshold_null=True``) zeros out per-f
 negative mean before aggregation, preventing estimation noise from
 artificially deflating group importance.
 
-Previously, this was handled by a separate ``group_importance()`` method,
-which is now deprecated in favor of the more flexible ``conf_int(groups=...)``
-API.
+The former ``group_importance()`` method of the explainers has been removed;
+use ``results.conf_int(groups=...)`` on the results of a call.
 
 Further Reading
 ---------------

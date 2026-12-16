@@ -13,11 +13,11 @@ Typical inputs come directly from explainer results:
 .. code-block:: python
 
    results = explainer(X_test)
-   ci = explainer.conf_int(alpha=0.05, target="X")
+   ci = results.conf_int(alpha=0.05, target="X")
    feature_names = [f"X{i}" for i in range(X_test.shape[1])]
 
    summary_bar(results.get_phi_X(), results.get_se_X(), feature_names, show=False)
-   summary_plot(explainer.ueifs_X, features=X_test, feature_names=feature_names, show=False)
+   summary_plot(results.get_ueifs_X(), features=X_test, feature_names=feature_names, show=False)
    confidence_interval_plot(ci, feature_names=feature_names, show=False)
    diagnostics_plot(explainer.diagnostics, feature_names=feature_names, show=False)
 
@@ -37,7 +37,7 @@ Summary Plot
 .. autofunction:: fdfi.plots.summary_plot
 
 ``summary_plot`` draws a SHAP-like dot summary for 2D per-sample attribution
-arrays such as ``explainer.ueifs_X`` or ``explainer.ueifs_Z``. For 1D aggregate
+arrays such as ``results.get_ueifs_X()`` or ``results.get_ueifs_Z()``. For 1D aggregate
 arrays, it delegates to ``summary_bar``.
 
 Single-Explanation Views
@@ -51,8 +51,8 @@ Use these for one row of per-sample UEIFs:
 
 .. code-block:: python
 
-   waterfall_plot(explainer.ueifs_X[0], feature_names=feature_names, show=False)
-   force_plot(0.0, explainer.ueifs_X[0], feature_names=feature_names, show=False)
+   waterfall_plot(results.get_ueifs_X()[0], feature_names=feature_names, show=False)
+   force_plot(0.0, results.get_ueifs_X()[0], feature_names=feature_names, show=False)
 
 Dependence Plot
 ---------------
@@ -66,7 +66,7 @@ points by an interaction feature:
 
    dependence_plot(
        "X0",
-       explainer.ueifs_X,
+       results.get_ueifs_X(),
        X_test,
        feature_names=feature_names,
        interaction_index="X1",
@@ -105,8 +105,8 @@ title.  New styling kwargs: ``stub_fraction`` (default ``0.06``),
 
    from fdfi.plots import confidence_interval_plot
 
-   ci_two = explainer.conf_int(alpha=0.05, alternative="two-sided")
-   ci_gt  = explainer.conf_int(alpha=0.05, alternative="greater")
+   ci_two = results.conf_int(alpha=0.05, alternative="two-sided")
+   ci_gt  = results.conf_int(alpha=0.05, alternative="greater")
 
    confidence_interval_plot(ci_two, feature_names=feature_names, show=False)
    confidence_interval_plot(ci_gt,  feature_names=feature_names, show=False)

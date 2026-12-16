@@ -611,8 +611,8 @@ def _crossfit_transformed(
             explainer.set_flow(flow_model)
         else:
             raise ValueError(f"unknown DFI/FDFI family: {family}")
-        explainer(X[test_idx], y=y[test_idx])
-        ueifs[test_idx] = np.asarray(explainer.ueifs_X)
+        results = explainer(X[test_idx], y=y[test_idx])
+        ueifs[test_idx] = np.asarray(results.get_ueifs_X())
     return _benchmark_inference(ueifs, y)
 
 

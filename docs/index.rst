@@ -58,7 +58,7 @@ Quick Example
    results = explainer(X_test)
 
    # Confidence intervals (one-sided, with FDR correction)
-   ci = explainer.conf_int(alpha=0.05, alternative="greater", multitest_method="fdr_bh")
+   ci = results.conf_int(alpha=0.05, alternative="greater", multitest_method="fdr_bh")
 
    feature_names = [f"X{i}" for i in range(X_background.shape[1])]
    summary_bar(results.get_phi_X(), results.get_se_X(), feature_names, show=False)

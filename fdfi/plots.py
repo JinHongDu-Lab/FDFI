@@ -341,7 +341,7 @@ def summary_plot(
     ----------
     shap_values : array-like of shape (n_features,) or (n_samples, n_features)
         FDFI attribution values. Use aggregate arrays such as ``results.get_phi_X()``
-        for bar summaries, or per-sample arrays such as ``explainer.ueifs_X`` for
+        for bar summaries, or per-sample arrays such as ``results.get_ueifs_X()`` for
         beeswarm summaries.
     features : array-like of shape (n_samples, n_features), optional
         Feature values used for point colors in a 2D beeswarm plot.
@@ -367,7 +367,7 @@ def summary_plot(
 
     Examples
     --------
-    >>> summary_plot(explainer.ueifs_X, features=X_test, show=False)
+    >>> summary_plot(results.get_ueifs_X(), features=X_test, show=False)
     >>> summary_plot(results.get_phi_X(), se_X=results.get_se_X(), show=False)
     """
     values = np.asarray(shap_values, dtype=float)
@@ -504,7 +504,7 @@ def waterfall_plot(
     Parameters
     ----------
     shap_values : array-like of shape (n_features,)
-        Single-sample FDFI attributions, for example ``explainer.ueifs_X[0]``.
+        Single-sample FDFI attributions, for example ``results.get_ueifs_X()[0]``.
     features : array-like of shape (n_features,), optional
         Feature values for label annotations.
     feature_names : sequence of str, optional
@@ -530,7 +530,7 @@ def waterfall_plot(
 
     Examples
     --------
-    >>> waterfall_plot(explainer.ueifs_X[0], feature_names=feature_names, show=False)
+    >>> waterfall_plot(results.get_ueifs_X()[0], feature_names=feature_names, show=False)
     """
     values = _as_1d(shap_values, "shap_values")
     n_features = values.shape[0]
@@ -652,7 +652,7 @@ def force_plot(
 
     Examples
     --------
-    >>> force_plot(0.0, explainer.ueifs_X[0], feature_names=feature_names, show=False)
+    >>> force_plot(0.0, results.get_ueifs_X()[0], feature_names=feature_names, show=False)
     """
     values = np.asarray(shap_values, dtype=float)
     if values.ndim == 2:
@@ -770,7 +770,7 @@ def dependence_plot(
     feature_idx : int or str
         Feature index or feature name to plot.
     shap_values : array-like of shape (n_samples, n_features)
-        Per-sample FDFI attributions such as ``explainer.ueifs_X``.
+        Per-sample FDFI attributions such as ``results.get_ueifs_X()``.
     features : array-like of shape (n_samples, n_features)
         Feature values for the same samples.
     feature_names : sequence of str, optional
@@ -794,7 +794,7 @@ def dependence_plot(
 
     Examples
     --------
-    >>> dependence_plot("age", explainer.ueifs_X, X_test,
+    >>> dependence_plot("age", results.get_ueifs_X(), X_test,
     ...                 feature_names=feature_names, show=False)
     """
     values = _as_2d(shap_values, "shap_values")
@@ -993,7 +993,7 @@ def confidence_interval_plot(
     Parameters
     ----------
     ci_results : ConfIntResults
-        Results returned by ``explainer.conf_int()``.
+        Results returned by ``results.conf_int()``.
     feature_names : sequence of str, optional
         Feature names. If ``ci_results`` contains ``groups``, those group names
         are used by default.
@@ -1024,16 +1024,16 @@ def confidence_interval_plot(
 
     Examples
     --------
-    >>> ci = explainer.conf_int(alpha=0.05, target="X")
+    >>> ci = results.conf_int(alpha=0.05, target="X")
     >>> confidence_interval_plot(ci, feature_names=feature_names, show=False)
 
-    >>> ci_one = explainer.conf_int(alpha=0.05, alternative="greater")
+    >>> ci_one = results.conf_int(alpha=0.05, alternative="greater")
     >>> confidence_interval_plot(ci_one, feature_names=feature_names, show=False)
     """
     if not isinstance(ci_results, ConfIntResults):
         raise TypeError(
             "confidence_interval_plot() takes the ConfIntResults object "
-            f"returned by explainer.conf_int(), not {type(ci_results).__name__}."
+            f"returned by results.conf_int(), not {type(ci_results).__name__}."
         )
     score = _as_1d(ci_results.get_score(), "ci_results.get_score()")
     lower, upper = ci_results.get_ci()

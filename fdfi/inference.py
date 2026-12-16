@@ -1,8 +1,8 @@
 """
 Wald inference for feature importance.
 
-:meth:`Explainer.conf_int <fdfi.explainers.Explainer.conf_int>` and
-:func:`conf_int` share this code. :func:`conf_int` applies the same tests to
+:meth:`ExplanationResults.conf_int <fdfi.results.ExplanationResults.conf_int>`
+and :func:`conf_int` share this code. :func:`conf_int` applies the same tests to
 per-observation contributions computed outside an explainer, for example in a
 user-written cross-fitting loop or by another importance estimator.
 """
@@ -175,7 +175,7 @@ def wald_inference(
 ) -> ConfIntResults:
     """Wald intervals and tests from estimates and raw standard errors.
 
-    See :meth:`Explainer.conf_int <fdfi.explainers.Explainer.conf_int>` for the
+    See :meth:`ExplanationResults.conf_int <fdfi.results.ExplanationResults.conf_int>` for the
     arguments. ``n`` is the number of observations behind the estimates, used
     by the fixed variance floor ``var_floor_c / sqrt(n)``; ``groups`` holds the
     unit names of group-level results.
@@ -289,10 +289,10 @@ def conf_int(
 ) -> ConfIntResults:
     """Confidence intervals and tests from per-observation contributions.
 
-    Applies the inference of :meth:`Explainer.conf_int
-    <fdfi.explainers.Explainer.conf_int>` to an ``(n, d)`` array of
+    Applies the inference of :meth:`ExplanationResults.conf_int
+    <fdfi.results.ExplanationResults.conf_int>` to an ``(n, d)`` array of
     contributions (uncentered UEIFs), one row per evaluated observation, such
-    as ``explainer.ueifs_X`` or the held-out contributions of a user-written
+    as ``results.get_ueifs_X()`` or the held-out contributions of a user-written
     cross-fitting loop. The estimate of a feature is the mean of its column.
 
     Parameters
@@ -304,13 +304,13 @@ def conf_int(
         folds, standard errors use ``sqrt(n (K - 1) / K)`` in place of
         ``sqrt(n)``, as :class:`~fdfi.explainers.Crossfitting` does.
     groups, threshold_null
-        As in :meth:`Explainer.conf_int`: ``threshold_null`` sets the
+        As in :meth:`ExplanationResults.conf_int`: ``threshold_null`` sets the
         contributions of a feature with negative mean to zero before group
         sums. ``groups=np.arange(d)`` makes every feature its own group, so
         that each feature is thresholded.
     alpha, multitest_method, var_floor_c, var_floor_method, \
 var_floor_quantile, margin, margin_method, margin_quantile, alternative, verbose
-        As in :meth:`Explainer.conf_int`. The fixed variance floor is
+        As in :meth:`ExplanationResults.conf_int`. The fixed variance floor is
         ``var_floor_c / sqrt(n)``.
 
     Returns

@@ -9,6 +9,17 @@ from ..results import ExplanationResults
 from .ot import OTExplainer
 
 
+# Why the results of Crossfitting on new data hold no pseudo outcomes.
+_NO_UEIFS_NEW_DATA = (
+    "These results come from Crossfitting on new data (cf(X_new)): each of the "
+    "{K} fold explainers computes pseudo outcomes for X_new, and only their "
+    "averaged estimates and pooled standard errors are kept, so there are no "
+    "pseudo outcomes of each observation. get_ueifs_X(), get_ueifs_Z() and group "
+    "inference (conf_int(groups=...)) need them; use the results of cf(), the "
+    "cross-fitted run on the data, or explain X_new with a single explainer."
+)
+
+
 class Crossfitting(Explainer):
     """
     Cross-fitted DFI explainer for valid inference at small sample sizes.
@@ -22,9 +33,20 @@ class Crossfitting(Explainer):
     every split, so this is a partial out-of-fold wrapper rather than full
     nuisance cross-fitting.  A callable ``model`` is not refitted.
 
-    Group inference with ``conf_int(groups=...)`` is available after the
-    cross-fitted run (``explainer()``), not after scoring new data
-    (``explainer(X_new)``).
+    The results of the cross-fitted run (``results = explainer()``) support
+    ``results.conf_int()`` and ``results.summary()``, also with ``groups``.
+    They hold the held-out pseudo outcomes of each observation
+    (``get_ueifs_X()``, ``get_ueifs_Z()``) and the number of folds
+    ``results.n_folds``; standard errors use ``sqrt(n (K - 1) / K)``, so do
+    not compute inference from the pseudo outcomes directly, but use
+    ``results.conf_int()`` or
+    ``fdfi.inference.conf_int(ueifs, n_folds=results.n_folds)``.
+
+    The results of scoring new data (``explainer(X_new)``) average the
+    estimates of the fold explainers and pool their standard errors, and keep
+    no pseudo outcomes of each observation: they support feature-level
+    ``conf_int()`` and ``summary()``, while ``get_ueifs_X()``,
+    ``get_ueifs_Z()`` and ``conf_int(groups=...)`` raise ``ValueError``.
 
     Parameters
     ----------
@@ -63,12 +85,6 @@ class Crossfitting(Explainer):
         The fitted explainer instances (one per split).
     fold_indices : list[tuple[numpy.ndarray, numpy.ndarray]]
         ``(train_idx, test_idx)`` for each split.
-    ueifs_X : numpy.ndarray or None
-        Per-sample X-space UEIFs, shape (n, d), after calling with
-        ``X=None``.
-    ueifs_Z : numpy.ndarray or None
-        Per-sample Z-space UEIFs, shape (n, d), after calling with
-        ``X=None``.
     """
 
     def _repr_lines(self) -> list:
@@ -109,8 +125,6 @@ class Crossfitting(Explainer):
         self.cv_ = self._resolve_cv(cv)
         self.fold_explainers: list = []
         self.fold_indices: list = []
-        self.ueifs_X: Optional[np.ndarray] = None
-        self.ueifs_Z: Optional[np.ndarray] = None
 
     # ------------------------------------------------------------------
     # CV resolution
@@ -259,17 +273,17 @@ class Crossfitting(Explainer):
         ueifs_Z_accum[seen] /= ueif_counts[seen, None]
 
         # Keep only the samples that were actually evaluated
-        self.ueifs_X = ueifs_X_accum[seen]
-        self.ueifs_Z = ueifs_Z_accum[seen]
+        ueifs_X = ueifs_X_accum[seen]
+        ueifs_Z = ueifs_Z_accum[seen]
         n_eff = int(seen.sum())
 
-        # Null-threshold for _last_results: zero out features whose mean UEIF is
-        # negative (matches the DFI paper: features with E[UEIF] < 0 have no
-        # evidence of importance). Applied to a *copy* so that self.ueifs_X /
-        # self.ueifs_Z remain unthresholded — conf_int(groups=...) can then apply
-        # its own threshold_null flag on the raw per-sample arrays.
-        ueifs_X_thresh = self.ueifs_X.copy()
-        ueifs_Z_thresh = self.ueifs_Z.copy()
+        # Null-threshold for the feature estimates: zero out features whose mean
+        # UEIF is negative (matches the DFI paper: features with E[UEIF] < 0
+        # have no evidence of importance). Applied to a *copy* so that the
+        # stored pseudo outcomes remain unthresholded — conf_int(groups=...)
+        # can then apply its own threshold_null flag on the raw arrays.
+        ueifs_X_thresh = ueifs_X.copy()
+        ueifs_Z_thresh = ueifs_Z.copy()
         for arr in (ueifs_X_thresh, ueifs_Z_thresh):
             null_mask = arr.mean(axis=0) < 0
             arr[:, null_mask] = 0.0
@@ -291,12 +305,14 @@ class Crossfitting(Explainer):
             "phi_Z": ueifs_Z_thresh.mean(axis=0),
             "std_Z": ueifs_Z_thresh.std(axis=0),
             "se_Z": ueifs_Z_thresh.std(axis=0, ddof=ddof) / sqn_eff,
+            "ueifs_X": ueifs_X,
+            "ueifs_Z": ueifs_Z,
         }
-        self._cache_results(results, n_eff)
+        self._last_n = n_eff
         # conf_int(groups=...) uses the same sqrt(n (K-1)/K) scale.
-        self._group_root_n = sqn_eff
         return ExplanationResults(
-            results, explainer_name=type(self).__name__, n=n_eff
+            results, explainer_name=type(self).__name__, n=n_eff, n_folds=n_folds,
+            method=self._fold_method(),
         )
 
     # ------------------------------------------------------------------
@@ -322,11 +338,13 @@ class Crossfitting(Explainer):
         se_X_list, se_Z_list = [], []
 
         for fold_exp in self.fold_explainers:
-            r = fold_exp(X, y=y)
-            phi_X_list.append(r.get_phi_X())
-            phi_Z_list.append(r.get_phi_Z())
-            se_X_list.append(r.get_se_X())
-            se_Z_list.append(r.get_se_Z())
+            # The fold's own estimates (CPI for FlowExplainer method='both'),
+            # as in the cross-fitted run.
+            r = self._moments(*fold_exp._ueifs(X, y))
+            phi_X_list.append(r["phi_X"])
+            phi_Z_list.append(r["phi_Z"])
+            se_X_list.append(r["se_X"])
+            se_Z_list.append(r["se_Z"])
 
         K = len(self.fold_explainers)
         phi_X = np.mean(phi_X_list, axis=0)
@@ -347,12 +365,17 @@ class Crossfitting(Explainer):
             "std_Z": std_Z,
             "se_Z": se_Z,
         }
-        self._cache_results(results, n)
-        # The stored per-sample UEIFs belong to the cross-fitted run, not to
-        # X; drop them so conf_int(groups=...) cannot mix the two.
-        self.ueifs_X = None
-        self.ueifs_Z = None
-        self._group_root_n = None
+        self._last_n = n
         return ExplanationResults(
-            results, explainer_name=type(self).__name__, n=n
+            results, explainer_name=type(self).__name__, n=n, n_folds=K,
+            no_ueifs_reason=_NO_UEIFS_NEW_DATA.format(K=K),
+            method=self._fold_method(),
         )
+
+    def _fold_method(self) -> Optional[str]:
+        """Importance method of the fold explainers' UEIFs; a FlowExplainer
+        with method='both' contributes its CPI UEIFs (see ``_ueifs``)."""
+        if not self.fold_explainers:
+            return None
+        method = getattr(self.fold_explainers[0], "method", None)
+        return "cpi" if method == "both" else method

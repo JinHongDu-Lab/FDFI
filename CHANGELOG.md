@@ -2,6 +2,39 @@
 
 ## [Unreleased]
 ### Changed
+- **Inference is a method of the results object**: ``conf_int()`` and
+  ``summary()`` moved from the explainer to the ``ExplanationResults``
+  returned by each call. They used the results saved by the explainer's last
+  call, so calling the explainer on new data silently changed the inference
+  for earlier results. ``results.conf_int(...)`` and ``results.summary(...)``
+  now use only the values held by ``results``, can be called repeatedly with
+  different settings (e.g. significance levels, groups or margins), and are
+  not affected by later calls. The results also hold the per-sample pseudo
+  outcomes (UEIFs), read with ``get_ueifs_X()`` and ``get_ueifs_Z()``
+  (``get_ueifs_X_scpi()``, ``get_ueifs_Z_scpi()`` for FlowExplainer with
+  ``method='both'``), which group inference uses. **Breaking:**
+  ``explainer.conf_int()``, ``explainer.summary()`` and the deprecated
+  ``explainer.group_importance()`` were removed; replace
+  ``explainer(X); explainer.conf_int(...)`` with
+  ``results = explainer(X); results.conf_int(...)``. The results of
+  ``Crossfitting`` on new data (``cf(X_new)``) hold no pseudo outcomes, so
+  ``get_ueifs_X()``, ``get_ueifs_Z()`` and group inference on them raise
+  ``ValueError`` with the reason. The results of ``cf()`` record the number
+  of folds ``results.n_folds``; their pseudo outcomes are pooled over the
+  folds, so inference from them uses
+  ``fdfi.inference.conf_int(ueifs, n_folds=results.n_folds)`` or
+  ``results.conf_int()``.
+- **CPI and SCPI are named in the results**: ``results.method`` records the
+  importance method, and the summary table shows it (``Method: OTExplainer
+  (CPI)``). The results of FlowExplainer with ``method='both'`` name every
+  field with its method (``get_phi_X_cpi()`` and ``get_phi_X_scpi()``,
+  ``get_ueifs_X_cpi()`` and ``get_ueifs_X_scpi()``, ...), and their
+  ``conf_int()``, ``summary()``, ``importance()``, ``top_features()`` and
+  ``to_frame()`` take ``method='cpi'`` or ``method='scpi'``, so SCPI can be
+  tested as CPI. **Breaking:** for ``method='both'`` the getters without a
+  suffix (``get_phi_X()``, ...) raise ``ValueError``; use the ``_cpi``
+  getters. In ``summary().settings`` the explainer is under ``"explainer"``
+  and ``"method"`` is the importance method.
 - **``summary()`` returns a ``FeatureImportanceSummary`` object** instead of
   printing the table and returning ``None`` (or a string with
   ``print_output=False``), following the summary classes of statsmodels.
@@ -11,9 +44,8 @@
   (``tables[0]`` settings, ``tables[1]`` results), and ``s.extra_txt`` the
   notes printed below the table. ``as_text()``,
   ``as_latex()``, ``as_html()`` and ``as_csv()`` export the table, and
-  Jupyter displays it as HTML. **Breaking:** ``print_output`` was removed;
-  passing it raises ``TypeError``, and scripts must call
-  ``print(explainer.summary(...))`` to display the table.
+  Jupyter displays it as HTML. **Breaking:** ``print_output`` was removed,
+  and scripts must call ``print(results.summary(...))`` to display the table.
 - **Inference output states its null hypothesis**: ``conf_int()`` tests
   ``H0: phi <= m`` and its intervals are for ``phi``, but the output did not
   show ``m`` beside them, so an interval above 0 with ``p = 0.5`` looked
