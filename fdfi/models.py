@@ -7,6 +7,24 @@ import numpy as np
 from torchdiffeq import odeint
 from torch.func import jacrev
 
+from . import _validation as check
+
+
+def validate_solver_method(method, name):
+    """Defer to torchdiffeq itself if its registry moves in a future version."""
+    try:
+        from torchdiffeq._impl.odeint import SOLVERS
+    except ImportError:
+        return
+    check.choice(method, name, tuple(SOLVERS))
+
+
+def _time_points(t_span):
+    times = check.numeric(t_span, "t_span")
+    if times.ndim != 1 or times.size < 2:
+        raise ValueError("t_span must contain at least two time points")
+    if not (np.all(np.diff(times) > 0) or np.all(np.diff(times) < 0)):
+        raise ValueError("t_span must be strictly increasing or decreasing")
 
 
 class ResidualMLPBlock(nn.Module):
@@ -63,6 +81,15 @@ class FlowMatchingModel:
 
     def __init__(self, X, dim=10, sigma_min=0.01, device=None,
                  hidden_dim=64, time_embed_dim=32, num_blocks=1, use_bn=False):
+        for key, value in (
+            ("dim", dim),
+            ("hidden_dim", hidden_dim),
+            ("time_embed_dim", time_embed_dim),
+        ):
+            check.integer(value, key)
+        check.integer(num_blocks, "num_blocks", 0)
+        check.real(sigma_min, "sigma_min", minimum=0)
+        check.boolean(use_bn, "use_bn")
         self.device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.dim = dim
         self.sigma_min = sigma_min
@@ -95,9 +122,20 @@ class FlowMatchingModel:
 
     def set_data(self, X_np):
         if isinstance(X_np, torch.Tensor):
+            if (
+                X_np.ndim != 2
+                or not X_np.shape[0]
+                or X_np.shape[1] != self.dim
+                or X_np.is_complex()
+                or not torch.isfinite(X_np).all()
+            ):
+                raise ValueError(
+                    f"X must be a finite, nonempty matrix with {self.dim} features"
+                )
             self.X = X_np.to(self.device).float()
         else:
-            self.X = torch.from_numpy(np.asarray(X_np)).float().to(self.device)
+            values = check.matrix(X_np, "X", width=self.dim)
+            self.X = torch.tensor(values, dtype=torch.float32, device=self.device)
 
     def _sample_source(self, batch_size):
         return torch.randn(batch_size, self.dim, device=self.device)
@@ -139,6 +177,10 @@ class FlowMatchingModel:
             - 'final': Only print final step status
             - False or 0: Silent
         """
+        check.integer(num_steps, "num_steps", 0)
+        check.integer(batch_size, "batch_size", 2 if self.use_bn else 1)
+        check.real(lr, "lr", minimum=0)
+        check.real(dequantize_noise, "dequantize_noise", minimum=0)
         if X is not None:
             self.set_data(X)
 
@@ -192,8 +234,17 @@ class FlowMatchingModel:
     ):
         self.model.eval()
 
-        if isinstance(x0, np.ndarray):
-            x0 = torch.tensor(x0, dtype=torch.float32)
+        check.solver(method, rtol, atol)
+        _time_points(t_span)
+        if not isinstance(x0, torch.Tensor):
+            x0 = torch.tensor(check.numeric(x0, "x0"), dtype=torch.float32)
+        if (
+            x0.ndim not in (1, 2)
+            or not x0.numel()
+            or x0.shape[-1] != self.dim
+            or not torch.isfinite(x0).all()
+        ):
+            raise ValueError(f"x0 must contain finite rows of {self.dim} features")
         x0 = x0.to(self.device)
 
         if x0.ndim == 1:
@@ -234,6 +285,7 @@ class FlowMatchingModel:
             x_batch = x_batch.detach().cpu().numpy()
         else:
             x_batch = np.asarray(x_batch)
+        x_batch = check.matrix(x_batch, "x_batch", width=self.dim)
         Hs = [self.Jacobi_N(x_batch[i], t_span) for i in range(len(x_batch))]
         return np.stack(Hs, axis=0)   # (n, d, d)
 
@@ -243,6 +295,10 @@ class FlowMatchingModel:
         if isinstance(y0, torch.Tensor):
             y0 = y0.detach().cpu().numpy()
 
+        _time_points(t_span)
+        y0 = check.numeric(y0, "y0")
+        if y0.shape != (self.dim,):
+            raise ValueError(f"y0 must have shape ({self.dim},), got {y0.shape}")
         x0 = torch.tensor(y0[:self.dim], dtype=torch.float32, device=self.device)
         J0 = torch.eye(self.dim, dtype=torch.float32, device=self.device).flatten()
         y0_torch = torch.cat([x0, J0])  
@@ -273,5 +329,3 @@ class FlowMatchingModel:
         y1 = y_aug_out[-1]
         J1 = y1[self.dim:].reshape(self.dim, self.dim).detach().cpu().numpy()
         return J1
-
-

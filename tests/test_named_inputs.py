@@ -1,0 +1,287 @@
+"""JSS C3/C4. Named inputs, independent samples and result metadata."""
+
+from io import StringIO
+import warnings
+
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import pytest
+from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.linear_model import LinearRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+from fdfi import plots
+from fdfi.explainers import Crossfitting, EOTExplainer, FlowExplainer, OTExplainer
+from fdfi.inference import conf_int
+from fdfi.utils import get_feature_names, sample_background
+
+
+@pytest.fixture
+def data():
+    frame = pd.DataFrame(
+        np.random.default_rng(9).normal(size=(96, 3)),
+        columns=["size", "age", "weight"],
+        index=np.arange(96) + 100,
+    )
+    return frame, frame["age"] - 2 * frame["size"]
+
+
+def predict(x):
+    return x[:, 1] - 2 * x[:, 0]
+
+
+def pipeline():
+    return make_pipeline(
+        ColumnTransformer([("features", StandardScaler(), ["size", "age"])]),
+        LinearRegression(),
+    )
+
+
+def test_editor_dataframe_call_and_exports(data):
+    Xd, y = data
+    rf = RandomForestRegressor(n_estimators=4, random_state=0).fit(Xd, y)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        r = OTExplainer(rf.predict, Xd, nsamples=20, random_state=0)(Xd, y=y)
+    ci = r.conf_int()
+    summary = ci.summary()
+    names = list(Xd)
+    assert list(r.feature_names) == ci.names == names
+    for table in (
+        r.summary_frame(),
+        ci.summary_frame(),
+        summary.table,
+        pd.read_csv(StringIO(summary.table.to_csv()), index_col=0),
+    ):
+        assert table.index.tolist() == names
+    for render in (
+        summary.as_text,
+        summary.as_html,
+        summary.as_latex,
+        lambda: str(summary),
+    ):
+        assert all(name in render() for name in names)
+    assert set(ci.significant()) <= set(names)
+    assert r.conf_int(groups={"pair": [0, 1]}).names == ["pair"]
+    assert r.conf_int(target="Z").names == ["Z0", "Z1", "Z2"]
+    assert r.summary_frame(target="Z").index.tolist() == ["Z0", "Z1", "Z2"]
+    assert r.summary_frame(feature_names=list("ABC")).index.tolist() == list("ABC")
+    assert get_feature_names(Xd) == names
+    assert list(sample_background(Xd, 5, random_state=1)) == names
+
+
+def explainer(cls, model, bg, method):
+    options = dict(
+        nsamples=3, sampling_method=method, random_state=5, compute_diagnostics=False
+    )
+    if cls is FlowExplainer:
+        pytest.importorskip("torch")
+        options.update(method="both", num_steps=3, verbose=False, device="cpu")
+    if cls is EOTExplainer:
+        options.update(n_jobs=2, n_eta=3)
+    return cls(model, bg, **options)
+
+
+@pytest.mark.parametrize(
+    "cls,method",
+    [
+        (cls, method)
+        for cls in (OTExplainer, EOTExplainer, FlowExplainer)
+        for method in ("resample", "permutation", "normal")
+    ]
+    + [(FlowExplainer, "condperm")],
+)
+def test_three_disjoint_samples(data, cls, method):
+    X, y = data
+    train, bg, ev = X.iloc[:48], X.iloc[48:80], X.iloc[80:]
+    named = pipeline().fit(train, y.loc[train.index])
+    plain = make_pipeline(StandardScaler(), LinearRegression()).fit(
+        train.values[:, :2], y.values[:48]
+    )
+    exp = explainer(cls, named.predict, bg, method)
+    arr = explainer(cls, lambda a: plain.predict(a[:, :2]), bg.values, method)
+    assert exp.feature_names == tuple(bg)
+    original = exp.Z_full.copy()
+    transform = exp.flow_model if cls is FlowExplainer else exp.L.copy()
+    for response in (None, y.loc[ev.index]):
+        a = exp(ev, y=response)
+        b = arr(ev.values, y=None if response is None else response.values)
+        assert a.n == 16 and a.get_ueifs_X().shape == (16, 3)
+        assert a.feature_names == tuple(bg)
+        np.testing.assert_array_equal(exp.Z_full, original)
+        if cls is FlowExplainer:
+            assert exp.flow_model is transform
+            assert a.conf_int_scpi().names == list(X)
+            np.testing.assert_allclose(
+                a.get_phi_X_scpi(), b.get_phi_X_scpi(), atol=1e-12
+            )
+        else:
+            np.testing.assert_array_equal(exp.L, transform)
+        for field in ("phi_X", "phi_Z", "se_X", "se_Z", "ueifs_X"):
+            np.testing.assert_allclose(
+                getattr(a, "get_" + field)(), getattr(b, "get_" + field)(), atol=1e-12
+            )
+        np.testing.assert_allclose(
+            a.conf_int().get_ci(), b.conf_int().get_ci(), atol=1e-12
+        )
+        np.testing.assert_array_equal(
+            a.conf_int().get_reject_null(), b.conf_int().get_reject_null()
+        )
+
+
+@pytest.mark.parametrize("cls", [OTExplainer, EOTExplainer, FlowExplainer])
+def test_schema_rejected_before_prediction(data, cls):
+    X, y = data
+    exp = explainer(cls, predict, X, "resample")
+    for bad in (
+        X.iloc[:, ::-1],
+        X.drop(columns="age"),
+        X.assign(extra=0),
+        X.rename(columns={"age": "year"}),
+        X.rename(columns={"age": "size"}),
+    ):
+        with pytest.raises(ValueError, match="columns|features"):
+            exp(bad)
+    with pytest.raises(ValueError, match="index"):
+        exp(X, y=y.iloc[::-1])
+    with pytest.raises(ValueError, match="duplicate"):
+        explainer(cls, predict, X.rename(columns={"age": "size"}), "normal")
+
+
+def test_mixed_data_and_snapshots(data):
+    X, y = data
+    names = tuple(X)
+    e = OTExplainer(predict, X.values, nsamples=3)
+    r = e(X, y)
+    before = r.conf_int().summary().as_text()
+    X.columns = list("abc")
+    assert e(X).feature_names == tuple(X)
+    assert e(X.values).feature_names is None
+    assert r.feature_names == names
+    assert r.conf_int().summary().as_text() == before
+    named = OTExplainer(predict, X, nsamples=3)
+    X.columns = list(names)
+    assert named(X.values).feature_names == tuple("abc")
+    with pytest.raises(ValueError, match="columns"):
+        named(X)
+
+
+def test_dataframe_wrapper_and_model_schema(data):
+    X, y = data
+
+    def wrapped(frame):
+        return frame["size"]
+
+    assert OTExplainer(wrapped, X, model_input="dataframe")(X).n == len(X)
+    clf = pipeline().fit(X, y)
+    with pytest.raises(ValueError, match="order"):
+        OTExplainer(clf.predict, X.iloc[:, ::-1])
+    assert OTExplainer(clf.predict, X.values)(X).feature_names == tuple(X)
+    with pytest.raises(ValueError, match="columns"):
+        OTExplainer(clf.predict, X.values)(X.iloc[:, ::-1])
+
+
+@pytest.mark.parametrize("estimator", [True, False])
+def test_crossfit_frames_and_new_data(data, estimator):
+    X, y = data
+    cf = Crossfitting(
+        pipeline() if estimator else predict,
+        X.iloc[:60],
+        y=y.iloc[:60],
+        cv=3,
+        nsamples=3,
+    )
+    result = cf()
+    assert result.conf_int().names == list(X)
+    new = cf(X.iloc[60:], y=y.iloc[60:])
+    assert new.n == 36 and new.conf_int().names == list(X)
+    assert all(e.feature_names == tuple(X) for e in cf.fold_explainers)
+    with pytest.raises(ValueError, match="order"):
+        cf(X.iloc[:, ::-1])
+    if not estimator:
+        plain = Crossfitting(predict, X.values[:60], y=y.values[:60], cv=3, nsamples=3)
+        np.testing.assert_array_equal(result.get_phi_X(), plain().get_phi_X())
+        np.testing.assert_array_equal(
+            new.get_phi_X(), plain(X.values[60:], y.values[60:]).get_phi_X()
+        )
+
+
+def test_named_groups(data):
+    X, y = data
+    r = OTExplainer(predict, X)(X, y)
+    groups = pd.DataFrame({"first": [1, 1, 0], "second": [0, 1, 1]}, index=X.columns)
+    for fn in (r.conf_int, lambda **kw: conf_int(X, **kw)):
+        assert fn().names == list(X)
+        assert fn(groups=groups).names == list(groups)
+        with pytest.raises(ValueError, match="index"):
+            fn(groups=groups.iloc[::-1])
+    with pytest.raises(ValueError, match="index"):
+        r.conf_int(target="Z", groups=groups)
+
+
+def test_all_plots_have_labels(data):
+    X, y = data
+    e = OTExplainer(predict, X, nsamples=3)
+    r = e(X, y)
+    try:
+        assert set(plots.correlation_heatmap(X, show=False)[2]) == set(X)
+        assert set(plots.summary_bar(r, show=False)[2].feature) == set(X)
+        assert set(
+            plots.summary_bar(r, feature_names=list("ABC"), show=False)[2].feature
+        ) == set("ABC")
+        for fig, ax in (
+            plots.summary_plot(r, X, show=False),
+            plots.confidence_interval_plot(r.conf_int(), show=False),
+            plots.waterfall_plot(r, X, row=0, show=False),
+            plots.force_plot(0, r, show=False),
+        ):
+            labels = [
+                t.get_text()
+                for t in ax.get_yticklabels() + ax.get_xticklabels() + list(ax.texts)
+            ]
+            assert all(any(name in text for text in labels) for name in X)
+        _, ax = plots.dependence_plot("size", r, X, show=False)
+        assert "size" in ax.get_xlabel()
+        _, axes = plots.diagnostics_plot(e.diagnostics, show=False)
+        assert [t.get_text() for t in axes[1].get_xticklabels()] == ["Z0", "Z1", "Z2"]
+        with pytest.raises(ValueError, match="order"):
+            plots.summary_plot(r, X.iloc[:, ::-1], show=False)
+    finally:
+        plt.close("all")
+
+
+def test_named_background_is_independent_of_frame_edits(data):
+    X, _ = data
+    e = OTExplainer(predict, X, nsamples=2)
+    old = e.data.copy()
+    X.iloc[0, 0] = 1e6
+    np.testing.assert_array_equal(e.data, old)
+
+
+def test_external_flow_without_diagnostics(data):
+    pytest.importorskip("torch")
+    X, y = data
+    supplied = explainer(FlowExplainer, predict, X, "normal").flow_model
+    e = FlowExplainer(
+        predict,
+        X,
+        flow_model=supplied,
+        nsamples=2,
+        method="both",
+        compute_diagnostics=False,
+    )
+    r = e(X.iloc[:5], y.iloc[:5])
+    assert e.Z_full.shape == X.shape
+    assert r.conf_int_scpi().names == list(X)
+
+
+def test_nullable_and_integer_columns():
+    X = pd.DataFrame({10: pd.Series([1, 3, 5], dtype="Int64"), 20: [True, False, True]})
+    r = OTExplainer(predict, X, nsamples=3)(X)
+    assert r.conf_int().names == [10, 20]
+    X.iloc[1, 0] = pd.NA
+    with pytest.raises(ValueError, match="NaN"):
+        OTExplainer(predict, X)

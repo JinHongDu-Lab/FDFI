@@ -5,6 +5,7 @@ Optimal-transport (Gaussian) DFI explainer.
 import numpy as np
 from typing import Optional, Callable, Any, Tuple
 from .base import Explainer
+from .. import _validation as check
 from ..results import ExplanationResults
 
 
@@ -27,7 +28,7 @@ class OTExplainer(Explainer):
     model : callable
         Prediction function with signature ``f(X) -> np.ndarray`` where ``X``
         has shape ``(n_samples, n_features)``.
-    data : np.ndarray of shape (n_background, n_features)
+    data : numpy.ndarray or pandas.DataFrame of shape (n_background, n_features)
         Background data used to estimate the Gaussian transport map
         (mean and covariance). Larger backgrounds give more stable estimates;
         100–500 samples is typically sufficient.
@@ -121,6 +122,7 @@ class OTExplainer(Explainer):
     ):
         """Initialize the OTExplainer."""
         super().__init__(model, data, fit_flow=False, **kwargs)
+        check.sampling(nsamples, sampling_method)
         self.nsamples = nsamples
         self.regularize = kwargs.get("regularize", 1e-6)
         self.sampling_method = sampling_method
@@ -129,8 +131,8 @@ class OTExplainer(Explainer):
         if self.method not in ("cpi", "scpi"):
             raise ValueError(f"method must be 'cpi' or 'scpi', got {method!r}")
 
-        self._whiten(data)
-        self._set_pool(data)
+        self._whiten(self.data)
+        self._set_pool(self.data)
         self._compute_diagnostics(report_title="OTExplainer")
 
     def _set_pool(self, X: np.ndarray) -> None:
@@ -143,9 +145,9 @@ class OTExplainer(Explainer):
 
         Parameters
         ----------
-        X : numpy.ndarray
+        X : numpy.ndarray or pandas.DataFrame
             Input data, shape (n_samples, n_features).
-        y : numpy.ndarray, optional
+        y : numpy.ndarray or pandas.Series, optional
             True outcomes. When omitted, use the label-free divergence form.
         **kwargs : dict
             Additional parameters for API compatibility.
@@ -165,7 +167,7 @@ class OTExplainer(Explainer):
         """Per-sample UEIFs ``(ueifs_X, ueifs_Z)`` for ``X``; shared with
         :class:`Crossfitting`."""
         Z = (X - self.mean) @ self.L_inv
-        y_pred = np.asarray(self.model(X), dtype=float)
+        y_pred = np.asarray(self._predict(X), dtype=float)
         ueifs_Z = self._phi_Z(Z, y_pred, self._call_key(), y_true=y)
         return ueifs_Z @ (self.L ** 2).T, ueifs_Z
 
@@ -211,7 +213,7 @@ class OTExplainer(Explainer):
             Z_tilde_flat = Z_tilde.reshape(-1, d)
             X_tilde_flat = Z_tilde_flat @ self.L + self.mean
             
-            y_tilde_flat = self.model(X_tilde_flat)
+            y_tilde_flat = self._predict(X_tilde_flat)
             y_tilde_all = y_tilde_flat.reshape(self.nsamples, n)
             
             ueifs_Z[:, j] = self._ueif_from_counterfactuals(

@@ -20,17 +20,38 @@ from typing import Callable, Optional, Union
 
 import numpy as np
 
+from . import _validation as check
+
 LossFn = Callable[[np.ndarray, np.ndarray], np.ndarray]
+
+
+def _inputs(y_true, y_pred):
+    y = check.numeric(y_true, "y_true")
+    p = check.numeric(y_pred, "y_pred")
+    if not y.size or not p.size:
+        raise ValueError("y_true and y_pred must be nonempty")
+    try:
+        np.broadcast_shapes(y.shape, p.shape)
+    except ValueError as exc:
+        raise ValueError(
+            f"y_true and y_pred shapes must broadcast, got {y.shape} and {p.shape}"
+        ) from exc
+    # Boolean subtraction is undefined and unsigned subtraction wraps around.
+    if y.dtype.kind in "bu" and p.dtype.kind in "bu":
+        return y.astype(float), p.astype(float)
+    return y, p
 
 
 def squared_error(y_true: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
     """Squared-error (L2) loss: ``(y_true - y_pred) ** 2``."""
-    return (np.asarray(y_true) - np.asarray(y_pred)) ** 2
+    y, p = _inputs(y_true, y_pred)
+    return (y - p) ** 2
 
 
 def absolute_error(y_true: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
     """Absolute-error (L1) loss: ``|y_true - y_pred|``."""
-    return np.abs(np.asarray(y_true) - np.asarray(y_pred))
+    y, p = _inputs(y_true, y_pred)
+    return np.abs(y - p)
 
 
 def huber(y_true: np.ndarray, y_pred: np.ndarray, delta: float = 1.0) -> np.ndarray:
@@ -40,7 +61,8 @@ def huber(y_true: np.ndarray, y_pred: np.ndarray, delta: float = 1.0) -> np.ndar
     Quadratic for residuals ``|r| <= delta`` and linear beyond, giving
     robustness to outliers while remaining smooth at the origin.
     """
-    r = np.abs(np.asarray(y_true) - np.asarray(y_pred))
+    check.real(delta, "delta", positive=True)
+    r = absolute_error(y_true, y_pred)
     return np.where(r <= delta, 0.5 * r ** 2, delta * (r - 0.5 * delta))
 
 
@@ -50,7 +72,9 @@ def pinball(y_true: np.ndarray, y_pred: np.ndarray, quantile: float = 0.5) -> np
 
     At ``quantile=0.5`` this is half the absolute error.
     """
-    r = np.asarray(y_true) - np.asarray(y_pred)
+    check.probability(quantile, "quantile")
+    y, p = _inputs(y_true, y_pred)
+    r = y - p
     return np.maximum(quantile * r, (quantile - 1.0) * r)
 
 
@@ -62,8 +86,13 @@ def log_loss(y_true: np.ndarray, y_pred: np.ndarray, eps: float = 1e-12) -> np.n
     probabilities ``P(y = 1)``; probabilities are clipped to
     ``[eps, 1 - eps]`` for numerical stability.
     """
-    p = np.clip(np.asarray(y_pred), eps, 1.0 - eps)
-    y = np.asarray(y_true)
+    check.real(eps, "eps", positive=True)
+    if eps >= 0.5:
+        raise ValueError("eps must be smaller than 0.5")
+    y, p = _inputs(y_true, y_pred)
+    if ((y < 0) | (y > 1) | (p < 0) | (p > 1)).any():
+        raise ValueError("log_loss requires y_true and y_pred in [0, 1]")
+    p = np.clip(p, eps, 1.0 - eps)
     return -(y * np.log(p) + (1.0 - y) * np.log(1.0 - p))
 
 
@@ -74,7 +103,7 @@ def brier(y_true: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
     Numerically identical to :func:`squared_error` but kept separate to signal
     a classification (probability) use case.
     """
-    return (np.asarray(y_true) - np.asarray(y_pred)) ** 2
+    return squared_error(y_true, y_pred)
 
 
 def zero_one(y_true: np.ndarray, y_pred: np.ndarray, threshold: float = 0.5) -> np.ndarray:
@@ -85,8 +114,9 @@ def zero_one(y_true: np.ndarray, y_pred: np.ndarray, threshold: float = 0.5) -> 
     compared with ``y_true``; returns ``1.0`` for a mistake and ``0.0``
     otherwise.  Non-differentiable — intended for reporting, not optimisation.
     """
-    y = np.asarray(y_true)
-    pred_label = (np.asarray(y_pred) >= threshold).astype(y.dtype)
+    check.real(threshold, "threshold")
+    y, p = _inputs(y_true, y_pred)
+    pred_label = (p >= threshold).astype(y.dtype)
     return (y != pred_label).astype(float)
 
 

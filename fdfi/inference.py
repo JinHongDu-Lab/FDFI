@@ -13,6 +13,7 @@ import numpy as np
 from scipy import stats
 
 from .results import ConfIntResults
+from . import _validation as check
 from .utils import TwoComponentMixture
 
 # With fewer units, ``margin_method='auto'`` fixes the margin at 0: a margin
@@ -26,19 +27,72 @@ _MARGIN_METHODS = ("auto", "mixture", "gap", "fixed")
 _VAR_FLOOR_METHODS = ("mixture", "fixed")
 
 
-def normalize_groups(groups: Union[dict, np.ndarray, Any], d: int) -> dict:
+def normalize_groups(
+    groups: Union[dict, np.ndarray, Any], d: int, feature_names=None
+) -> dict:
     """Return ``{group_name: array of feature indices}`` for ``groups``.
 
     ``groups`` is a dict ``{name: indices}``, a 1-D array of ``d`` group
     labels, or a binary pandas DataFrame (features x groups).
     """
+    check.integer(d, "d")
     if isinstance(groups, dict):
-        return {k: np.asarray(v, dtype=int) for k, v in groups.items()}
-    if isinstance(groups, np.ndarray) and groups.ndim == 1:
-        return {label: np.where(groups == label)[0] for label in np.unique(groups)}
-    if hasattr(groups, "iloc"):
-        return {col: np.where(groups[col].values > 0)[0] for col in groups.columns}
-    raise TypeError(f"groups must be dict, 1D array, or DataFrame, got {type(groups)}")
+        result = {}
+        for key, indices in groups.items():
+            idx = np.asarray(indices)
+            if (
+                idx.ndim != 1
+                or not idx.size
+                or idx.dtype.kind not in "iu"
+                or any(isinstance(i, (bool, np.bool_)) for i in indices)
+            ):
+                raise ValueError(
+                    f"groups[{key!r}] must be a nonempty vector of integer indices"
+                )
+            if idx.min() < 0 or idx.max() >= d:
+                raise ValueError(
+                    f"groups[{key!r}] indices must be in [0, {d}), got {idx}"
+                )
+            if len(np.unique(idx)) != len(idx):
+                raise ValueError(f"groups[{key!r}] contains duplicate indices")
+            result[key] = idx
+    elif isinstance(groups, np.ndarray):
+        if groups.shape != (d,):
+            raise ValueError(
+                f"groups must have one label per feature ({d}), got {groups.shape}"
+            )
+        if groups.dtype.kind in "fc" and not np.isfinite(groups).all():
+            raise ValueError("groups contains missing or nonfinite labels")
+        try:
+            labels = np.unique(groups)
+            result = {label: np.flatnonzero(groups == label) for label in labels}
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                "groups must contain comparable, nonmissing labels"
+            ) from exc
+        if any(label is None for label in labels):
+            raise ValueError("groups contains missing labels")
+    elif hasattr(groups, "columns"):
+        names = check.columns(groups, "groups")
+        if len(groups) != d or not groups.index.is_unique:
+            raise ValueError(
+                f"groups must have {d} unique feature rows, got {groups.shape}"
+            )
+        if feature_names is not None and tuple(groups.index) != tuple(range(d)):
+            check.check_columns(
+                tuple(groups.index), tuple(feature_names), "groups index"
+            )
+        membership = check.numeric(groups, "groups")
+        if not np.isin(membership, [0, 1]).all():
+            raise ValueError("groups membership must be binary (0 or 1)")
+        result = {key: np.flatnonzero(col) for key, col in zip(names, membership.T)}
+    else:
+        raise TypeError(
+            f"groups must be dict, 1D array, or DataFrame, got {type(groups)}"
+        )
+    if not result or any(not len(idx) for idx in result.values()):
+        raise ValueError("groups must contain at least one group and no empty groups")
+    return result
 
 
 def group_scores(
@@ -46,6 +100,7 @@ def group_scores(
     groups: Union[dict, np.ndarray, Any],
     threshold_null: bool,
     root_n: float,
+    feature_names=None,
 ) -> Tuple[list, np.ndarray, np.ndarray]:
     """Group names, estimates and raw standard errors from contributions.
 
@@ -54,8 +109,15 @@ def group_scores(
     contributes zero. The standard error is the sample standard deviation
     divided by ``root_n``.
     """
+    check.boolean(threshold_null, "threshold_null")
+    check.real(root_n, "root_n", positive=True)
+    if feature_names is None:
+        feature_names = check.columns(ueifs, "ueifs")
+    ueifs = check.matrix(ueifs, "ueifs", min_rows=2)
     names, phi_hat, se_raw = [], [], []
-    for name, indices in normalize_groups(groups, ueifs.shape[1]).items():
+    for name, indices in normalize_groups(
+        groups, ueifs.shape[1], feature_names
+    ).items():
         ueifs_g = ueifs[:, indices].copy()
         if threshold_null:
             ueifs_g[:, ueifs_g.mean(axis=0) < 0] = 0
@@ -172,6 +234,7 @@ def wald_inference(
     alternative: str = "two-sided",
     target: Optional[str] = None,
     verbose: bool = False,
+    feature_names: Optional[Sequence] = None,
 ) -> ConfIntResults:
     """Wald intervals and tests from estimates and raw standard errors.
 
@@ -180,18 +243,31 @@ def wald_inference(
     by the fixed variance floor ``var_floor_c / sqrt(n)``; ``groups`` holds the
     unit names of group-level results.
     """
-    if alternative not in _ALTERNATIVES:
-        raise ValueError("alternative must be 'greater', 'less', or 'two-sided'")
-    if margin_method not in _MARGIN_METHODS:
-        raise ValueError(
-            "margin_method must be 'auto', 'mixture', 'gap', or 'fixed', "
-            f"got '{margin_method}'"
-        )
-    if var_floor_method not in _VAR_FLOOR_METHODS:
-        raise ValueError(
-            f"var_floor_method must be 'mixture' or 'fixed', got '{var_floor_method}'"
-        )
-    phi_hat = np.asarray(phi_hat, dtype=float)
+    check.integer(n, "n", 2)
+    check.probability(alpha, "alpha")
+    check.probability(margin_quantile, "margin_quantile")
+    check.probability(var_floor_quantile, "var_floor_quantile")
+    check.real(margin, "margin")
+    check.real(var_floor_c, "var_floor_c")
+    check.choice(alternative, "alternative", _ALTERNATIVES)
+    check.choice(margin_method, "margin_method", _MARGIN_METHODS)
+    check.choice(var_floor_method, "var_floor_method", _VAR_FLOOR_METHODS)
+    if target is not None:
+        check.choice(target, "target", ("X", "Z"))
+    if multitest_method is not None and not isinstance(multitest_method, str):
+        raise ValueError("multitest_method must be a statsmodels method name or None")
+    phi_hat = check.numeric(phi_hat, "phi_hat").astype(float, copy=False)
+    se_raw = check.numeric(se_raw, "se_raw")
+    if phi_hat.ndim != 1 or not phi_hat.size or se_raw.shape != phi_hat.shape:
+        raise ValueError("phi_hat and se_raw must be nonempty vectors of equal length")
+    if (se_raw < 0).any():
+        raise ValueError("se_raw must contain nonnegative standard errors")
+    if groups is not None and (
+        isinstance(groups, str)
+        or not hasattr(groups, "__len__")
+        or len(groups) != len(phi_hat)
+    ):
+        raise ValueError("groups must have one name per estimate")
     se = _stabilized_se(
         np.asarray(se_raw, dtype=float),
         n,
@@ -257,9 +333,14 @@ def wald_inference(
                 "Multiple testing correction requires statsmodels. "
                 "Install it with `pip install statsmodels`."
             ) from exc
-        reject, pvals_corrected, _, _ = multipletests(
-            pvalues, alpha=alpha, method=multitest_method
-        )
+        try:
+            reject, pvals_corrected, _, _ = multipletests(
+                pvalues, alpha=alpha, method=multitest_method
+            )
+        except ValueError as exc:
+            raise ValueError(
+                f"Invalid multitest_method {multitest_method!r}: {exc}"
+            ) from exc
         out["reject_null"] = reject
         out["pvalue_adj"] = pvals_corrected
     if groups is not None:
@@ -279,7 +360,7 @@ def wald_inference(
         "var_floor_quantile": var_floor_quantile,
         "threshold_null": None,  # set by the callers for group-level results
     }
-    return ConfIntResults(out, settings)
+    return ConfIntResults(out, settings, feature_names=feature_names)
 
 
 def conf_int(
@@ -339,7 +420,9 @@ var_floor_quantile, margin, margin_method, margin_quantile, alternative, verbose
     >>> ci.significant()
     [0, 2]
     """
-    ueifs = np.asarray(ueifs, dtype=float)
+    feature_names = check.columns(ueifs, "ueifs")
+    ueifs = check.numeric(ueifs, "ueifs").astype(float, copy=False)
+    check.boolean(threshold_null, "threshold_null")
     if ueifs.ndim != 2:
         raise ValueError(
             f"ueifs must be a 2-D array (n, d), got {ueifs.ndim} dimensions"
@@ -349,10 +432,7 @@ var_floor_quantile, margin, margin_method, margin_quantile, alternative, verbose
         raise ValueError(
             f"ueifs needs at least 2 rows and 1 column, got shape {ueifs.shape}"
         )
-    if not np.all(np.isfinite(ueifs)):
-        raise ValueError("ueifs contains NaN or infinite values")
-    if int(n_folds) != n_folds or n_folds < 1:
-        raise ValueError(f"n_folds must be a positive integer, got {n_folds!r}")
+    check.integer(n_folds, "n_folds")
 
     root_n = np.sqrt(n)
     if n_folds > 1:
@@ -362,13 +442,16 @@ var_floor_quantile, margin, margin_method, margin_quantile, alternative, verbose
         phi_hat = ueifs.mean(axis=0)
         se_raw = ueifs.std(axis=0, ddof=1) / root_n
     else:
-        names, phi_hat, se_raw = group_scores(ueifs, groups, threshold_null, root_n)
+        names, phi_hat, se_raw = group_scores(
+            ueifs, groups, threshold_null, root_n, feature_names
+        )
     ci = wald_inference(
         phi_hat,
         se_raw,
         n,
         alpha=alpha,
         groups=names,
+        feature_names=feature_names if groups is None else None,
         multitest_method=multitest_method,
         var_floor_c=var_floor_c,
         var_floor_method=var_floor_method,
