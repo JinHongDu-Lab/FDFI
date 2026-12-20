@@ -1,4 +1,4 @@
-"""Tests for fdfi.inference: Wald tests, margins and infer on contributions."""
+"""Tests for fdfi.inference: Wald tests, margins and conf_int on contributions."""
 
 import warnings
 
@@ -7,7 +7,7 @@ import pytest
 from scipy.stats import norm
 
 from fdfi.explainers import Crossfitting, OTExplainer
-from fdfi.inference import infer, wald_inference
+from fdfi.inference import conf_int, wald_inference
 
 
 def _model(X):
@@ -75,7 +75,7 @@ def test_summary_states_null_and_marks_margin_unit(ot_data):
     explainer = OTExplainer(_model, X, nsamples=10, random_state=0, verbose=False)
     results = explainer(X, y=y)
     groups = {"signal": [0, 1], "x2": [2], "x3": [3], "x4": [4]}
-    ci = results.infer(groups=groups, margin_method="gap", alternative="greater")
+    ci = results.conf_int(groups=groups, margin_method="gap", alternative="greater")
     text = ci.summary().as_text()
     marked = ci.names[np.flatnonzero(ci.get_score() == ci.settings["margin"])[0]]
     assert f"m = {ci.settings['margin']:.4f} (gap rule, chosen from the estimates)" in text
@@ -83,21 +83,21 @@ def test_summary_states_null_and_marks_margin_unit(ot_data):
     assert f"{marked} (m)" in text
     assert "(m) The estimate of this unit is m, so its z is 0." in text
 
-    text = results.infer().summary().as_text()
+    text = results.conf_int().summary().as_text()
     assert "H0: phi <= m, m = 0 (fixed at 0 by the automatic rule" in text
     assert "(m)" not in text
-    text = results.infer(multitest_method="bonferroni").summary().as_text()
+    text = results.conf_int(multitest_method="bonferroni").summary().as_text()
     assert "A unit is significant when its adjusted p-value is below 0.05." in text
 
 
-def test_infer_matches_results_groups(ot_data):
+def test_conf_int_matches_results_groups(ot_data):
     X, y = ot_data
     explainer = OTExplainer(_model, X, nsamples=10, random_state=0, verbose=False)
     results = explainer(X, y=y)
     groups = {"a": [0, 2], "b": [1, 3, 4]}
-    expected = results.infer(groups=groups, alternative="greater",
+    expected = results.conf_int(groups=groups, alternative="greater",
                                 multitest_method="holm")
-    got = infer(results.get_ueifs_X(), groups=groups, alternative="greater",
+    got = conf_int(results.get_ueifs_X(), groups=groups, alternative="greater",
                    multitest_method="holm")
     assert got.names == expected.names
     for field in ("score", "se", "ci", "pvalue", "pvalue_adj", "reject_null"):
@@ -105,22 +105,22 @@ def test_infer_matches_results_groups(ot_data):
                                       getattr(expected, f"get_{field}")())
 
 
-def test_infer_matches_crossfitting(ot_data):
+def test_conf_int_matches_crossfitting(ot_data):
     X, y = ot_data
     cf = Crossfitting(_model, X, explainer_class=OTExplainer, cv=2, y=y,
                       nsamples=5, random_state=0)
     results = cf()
     kw = dict(alternative="greater", margin_method="fixed",
               var_floor_method="fixed", var_floor_c=0.1)
-    expected = results.infer(**kw)
+    expected = results.conf_int(**kw)
     # Crossfitting thresholds every feature, i.e. every feature is its own group.
-    got = infer(results.get_ueifs_X(), n_folds=2, groups=np.arange(X.shape[1]), **kw)
+    got = conf_int(results.get_ueifs_X(), n_folds=2, groups=np.arange(X.shape[1]), **kw)
     for field in ("score", "se", "pvalue", "reject_null"):
         np.testing.assert_allclose(getattr(got, f"get_{field}")(),
                                    getattr(expected, f"get_{field}")(), rtol=1e-12)
 
 
-def test_infer_reproduces_benchmark_formula():
+def test_conf_int_reproduces_benchmark_formula():
     """The variance floor of the benchmark (Appendix B) is a fixed floor."""
     rng = np.random.default_rng(2)
     n, d, K = 400, 6, 2
@@ -135,7 +135,7 @@ def test_infer_reproduces_benchmark_formula():
         np.sqrt(n) * np.sqrt((K - 1) / K))
     p_ref = norm.sf(thresholded.mean(axis=0) / se_ref)
 
-    ci = infer(ueifs, n_folds=K, groups=np.arange(d), alternative="greater",
+    ci = conf_int(ueifs, n_folds=K, groups=np.arange(d), alternative="greater",
                   margin_method="fixed", var_floor_method="fixed",
                   var_floor_c=np.sqrt(c * K / (K - 1)))
     np.testing.assert_allclose(ci.get_se(), se_ref, rtol=1e-12)
@@ -155,9 +155,9 @@ def test_infer_reproduces_benchmark_formula():
         (np.zeros((5, 2)), {"var_floor_method": "max"}, "var_floor_method"),
     ],
 )
-def test_infer_rejects_bad_input(ueifs, kwargs, match):
+def test_conf_int_rejects_bad_input(ueifs, kwargs, match):
     with pytest.raises(ValueError, match=match):
-        infer(ueifs, **kwargs)
+        conf_int(ueifs, **kwargs)
 
 
 def test_flow_jacobian_has_no_tensor_warning():

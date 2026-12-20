@@ -1,8 +1,8 @@
 """
 Wald inference for feature importance.
 
-:meth:`ExplanationResults.infer <fdfi.results.ExplanationResults.infer>`
-and :func:`infer` share this code. :func:`infer` applies the same tests to
+:meth:`ExplanationResults.conf_int <fdfi.results.ExplanationResults.conf_int>`
+and :func:`conf_int` share this code. :func:`conf_int` applies the same tests to
 per-observation contributions computed outside an explainer, for example in a
 user-written cross-fitting loop or by another importance estimator.
 """
@@ -175,7 +175,7 @@ def wald_inference(
 ) -> ConfIntResults:
     """Wald intervals and tests from estimates and raw standard errors.
 
-    See :meth:`ExplanationResults.infer <fdfi.results.ExplanationResults.infer>` for the
+    See :meth:`ExplanationResults.conf_int <fdfi.results.ExplanationResults.conf_int>` for the
     arguments. ``n`` is the number of observations behind the estimates, used
     by the fixed variance floor ``var_floor_c / sqrt(n)``; ``groups`` holds the
     unit names of group-level results.
@@ -265,7 +265,7 @@ def wald_inference(
     if groups is not None:
         out["groups"] = list(groups)
     settings = {
-        "explainer": None,  # set by ExplanationResults.infer, as "method"
+        "explainer": None,  # set by ExplanationResults.conf_int, as "method"
         "method": None,
         "target": target,
         "alpha": alpha,
@@ -273,11 +273,16 @@ def wald_inference(
         "multitest_method": multitest_method,
         "margin": float(margin),
         "margin_method": margin_method_used,
+        "margin_quantile": margin_quantile,
+        "var_floor_method": var_floor_method,
+        "var_floor_c": var_floor_c,
+        "var_floor_quantile": var_floor_quantile,
+        "threshold_null": None,  # set by the callers for group-level results
     }
     return ConfIntResults(out, settings)
 
 
-def infer(
+def conf_int(
     ueifs: np.ndarray,
     alpha: float = 0.05,
     groups: Optional[Union[dict, np.ndarray, Any]] = None,
@@ -295,8 +300,8 @@ def infer(
 ) -> ConfIntResults:
     """Confidence intervals and tests from per-observation contributions.
 
-    Applies the inference of :meth:`ExplanationResults.infer
-    <fdfi.results.ExplanationResults.infer>` to an ``(n, d)`` array of
+    Applies the inference of :meth:`ExplanationResults.conf_int
+    <fdfi.results.ExplanationResults.conf_int>` to an ``(n, d)`` array of
     contributions (uncentered UEIFs), one row per evaluated observation, such
     as ``results.get_ueifs_X()`` or the held-out contributions of a user-written
     cross-fitting loop. The estimate of a feature is the mean of its column.
@@ -310,13 +315,13 @@ def infer(
         folds, standard errors use ``sqrt(n (K - 1) / K)`` in place of
         ``sqrt(n)``, as :class:`~fdfi.explainers.Crossfitting` does.
     groups, threshold_null
-        As in :meth:`ExplanationResults.infer`: ``threshold_null`` sets the
+        As in :meth:`ExplanationResults.conf_int`: ``threshold_null`` sets the
         contributions of a feature with negative mean to zero before group
         sums. ``groups=np.arange(d)`` makes every feature its own group, so
         that each feature is thresholded.
     alpha, multitest_method, var_floor_c, var_floor_method, \
 var_floor_quantile, margin, margin_method, margin_quantile, alternative, verbose
-        As in :meth:`ExplanationResults.infer`. The fixed variance floor is
+        As in :meth:`ExplanationResults.conf_int`. The fixed variance floor is
         ``var_floor_c / sqrt(n)``.
 
     Returns
@@ -327,10 +332,10 @@ var_floor_quantile, margin, margin_method, margin_quantile, alternative, verbose
     Examples
     --------
     >>> import numpy as np
-    >>> from fdfi.inference import infer
+    >>> from fdfi.inference import conf_int
     >>> rng = np.random.default_rng(0)
     >>> ueifs = rng.normal([1.0, 0.0, 0.5], 1.0, size=(200, 3))
-    >>> ci = infer(ueifs, alternative="greater", margin_method="fixed")
+    >>> ci = conf_int(ueifs, alternative="greater", margin_method="fixed")
     >>> ci.significant()
     [0, 2]
     """
@@ -358,7 +363,7 @@ var_floor_quantile, margin, margin_method, margin_quantile, alternative, verbose
         se_raw = ueifs.std(axis=0, ddof=1) / root_n
     else:
         names, phi_hat, se_raw = group_scores(ueifs, groups, threshold_null, root_n)
-    return wald_inference(
+    ci = wald_inference(
         phi_hat,
         se_raw,
         n,
@@ -374,3 +379,6 @@ var_floor_quantile, margin, margin_method, margin_quantile, alternative, verbose
         alternative=alternative,
         verbose=verbose,
     )
+    if groups is not None:
+        ci.settings["threshold_null"] = threshold_null
+    return ci

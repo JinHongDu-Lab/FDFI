@@ -73,7 +73,7 @@ class TestExplanationResults:
 class TestConfIntResults:
     def test_plain_class_and_getters(self, fitted_ot):
         _, results = fitted_ot
-        ci = results.infer(alpha=0.05)
+        ci = results.conf_int(alpha=0.05)
         assert isinstance(ci, ConfIntResults)
         assert not isinstance(ci, dict)
         with pytest.raises(TypeError):
@@ -84,7 +84,7 @@ class TestConfIntResults:
     def test_getters_match_inference_table(self, fitted_ot):
         pytest.importorskip("pandas")
         _, results = fitted_ot
-        ci = results.infer(multitest_method="bonferroni")
+        ci = results.conf_int(multitest_method="bonferroni")
         frame = ci.summary_frame()
         for field in ("score", "se", "zscore", "pvalue", "pvalue_adj",
                       "reject_null", "ranking"):
@@ -98,23 +98,39 @@ class TestConfIntResults:
 
     def test_settings(self, fitted_ot):
         _, results = fitted_ot
-        ci = results.infer()
+        ci = results.conf_int()
         assert ci.get_pvalue_adj() is None
         # Five features: the automatic rule fixes the margin at 0.
         assert ci.settings == {
             "explainer": "OTExplainer", "method": "cpi", "target": "X",
             "alpha": 0.05, "alternative": "two-sided", "multitest_method": None,
-            "margin": 0.0, "margin_method": "fixed",
+            "margin": 0.0, "margin_method": "fixed", "margin_quantile": 0.95,
+            "var_floor_method": "mixture", "var_floor_c": 0.1,
+            "var_floor_quantile": 0.95, "threshold_null": None,
         }
         kwargs = dict(alpha=0.1, target="Z", alternative="greater",
-                      multitest_method="holm", margin=0.01, margin_method="fixed")
-        ci = results.infer(**kwargs)
+                      multitest_method="holm", margin=0.01, margin_method="fixed",
+                      margin_quantile=0.9, var_floor_method="fixed",
+                      var_floor_c=0.2, var_floor_quantile=0.8)
+        ci = results.conf_int(**kwargs)
         for key, value in kwargs.items():
             assert ci.settings[key] == value
 
+    def test_settings_record_threshold_null_for_groups(self, fitted_ot):
+        from fdfi.inference import conf_int
+
+        _, results = fitted_ot
+        groups = {"a": [0, 1], "b": [2]}
+        for call in (results.conf_int,
+                     lambda **kw: conf_int(results.get_ueifs_X(), **kw)):
+            assert call(groups=groups).settings["threshold_null"] is True
+            ci = call(groups=groups, threshold_null=False)
+            assert ci.settings["threshold_null"] is False
+            assert call(threshold_null=False).settings["threshold_null"] is None
+
     def test_significant_and_frame(self, fitted_ot):
         _, results = fitted_ot
-        ci = results.infer(alpha=0.05)
+        ci = results.conf_int(alpha=0.05)
         expected = list(np.flatnonzero(ci.get_reject_null()))
         assert ci.significant() == expected
         pytest.importorskip("pandas")
@@ -124,7 +140,7 @@ class TestConfIntResults:
 
     def test_groups_and_multitest(self, fitted_ot):
         _, results = fitted_ot
-        ci = results.infer(groups={"signal": [0, 1], "noise": [2, 3, 4]},
+        ci = results.conf_int(groups={"signal": [0, 1], "noise": [2, 3, 4]},
                               multitest_method="bonferroni")
         assert ci.names == ["signal", "noise"]
         assert "bonferroni" in repr(ci)
@@ -132,7 +148,7 @@ class TestConfIntResults:
 
     def test_repr(self, fitted_ot):
         _, results = fitted_ot
-        ci = results.infer(alpha=0.05)
+        ci = results.conf_int(alpha=0.05)
         text = repr(ci)
         assert text.startswith("ConfIntResults")
         for field in ("score", "se", "ci", "pvalue", "zscore", "ranking",
@@ -176,29 +192,29 @@ class TestInferenceOnResults:
         X = rng.standard_normal((150, 5))
         explainer = OTExplainer(_model, data=X, nsamples=10, random_state=0)
         r1 = explainer(X[:80])
-        before = r1.infer(alpha=0.1, alternative="greater")
-        groups_before = r1.infer(groups={"signal": [0, 1], "noise": [2, 3, 4]})
-        summary_before = r1.infer().summary().as_text()
+        before = r1.conf_int(alpha=0.1, alternative="greater")
+        groups_before = r1.conf_int(groups={"signal": [0, 1], "noise": [2, 3, 4]})
+        summary_before = r1.conf_int().summary().as_text()
         r2 = explainer(2 * X[80:])
-        after = r1.infer(alpha=0.1, alternative="greater")
+        after = r1.conf_int(alpha=0.1, alternative="greater")
         for field in ("score", "se", "ci", "pvalue", "reject_null"):
             np.testing.assert_array_equal(getattr(after, f"get_{field}")(),
                                           getattr(before, f"get_{field}")())
         np.testing.assert_array_equal(
-            r1.infer(groups={"signal": [0, 1], "noise": [2, 3, 4]}).get_score(),
+            r1.conf_int(groups={"signal": [0, 1], "noise": [2, 3, 4]}).get_score(),
             groups_before.get_score(),
         )
-        assert r1.infer().summary().as_text() == summary_before
-        assert not np.array_equal(r2.infer().get_score(), after.get_score())
+        assert r1.conf_int().summary().as_text() == summary_before
+        assert not np.array_equal(r2.conf_int().get_score(), after.get_score())
 
     def test_settings_can_change_between_calls(self, fitted_ot):
         _, results = fitted_ot
-        ci_05 = results.infer(alpha=0.05)
-        ci_01 = results.infer(alpha=0.01)
+        ci_05 = results.conf_int(alpha=0.05)
+        ci_01 = results.conf_int(alpha=0.01)
         np.testing.assert_array_equal(ci_05.get_score(), ci_01.get_score())
         assert np.all(ci_01.get_ci_lower() < ci_05.get_ci_lower())
         assert ci_05.settings["alpha"] == 0.05 and ci_01.settings["alpha"] == 0.01
-        z = results.infer(target="Z", margin_method="fixed", margin=0.1)
+        z = results.conf_int(target="Z", margin_method="fixed", margin=0.1)
         np.testing.assert_array_equal(z.get_score(), results.get_phi_Z())
         assert z.settings["margin"] == 0.1
 
@@ -211,7 +227,7 @@ class TestInferenceOnResults:
         np.testing.assert_allclose(results.get_ueifs_Z().mean(axis=0),
                                    results.get_phi_Z())
         assert "get_ueifs_X()" in repr(results)
-        assert ".infer() for inference" in repr(results)
+        assert ".conf_int() for inference" in repr(results)
 
     def test_method_of_single_method_results(self, fitted_ot):
         _, results = fitted_ot
@@ -221,13 +237,13 @@ class TestInferenceOnResults:
         for r, method in ((results, "cpi"),
                           (scpi(rng.standard_normal((30, 5))), "scpi")):
             assert r.method == method
-            assert r.infer().settings["method"] == method
+            assert r.conf_int().settings["method"] == method
             with pytest.raises(ValueError, match="method='both'"):
-                r.infer_scpi()
+                r.conf_int_scpi()
 
     def test_explainer_keeps_no_inference_or_results(self, fitted_ot):
         explainer, _ = fitted_ot
-        for name in ("conf_int", "infer", "summary", "group_importance", "ueifs_X",
+        for name in ("conf_int", "summary", "group_importance", "ueifs_X",
                      "ueifs_Z", "_last_results"):
             assert not hasattr(explainer, name)
 
@@ -239,14 +255,14 @@ class TestSummaryOutput:
         from fdfi import FeatureImportanceSummary
 
         _, results = fitted_ot
-        s = results.infer(alpha=0.05).summary()
+        s = results.conf_int(alpha=0.05).summary()
         assert s is not None
         assert isinstance(s, FeatureImportanceSummary)
         assert capsys.readouterr().out == ""
 
     def test_print_shows_table_once(self, fitted_ot, capsys):
         _, results = fitted_ot
-        s = results.infer(alpha=0.05).summary()
+        s = results.conf_int(alpha=0.05).summary()
         print(s)
         printed = capsys.readouterr().out
         assert printed.count("Feature Importance Results") == 1
@@ -257,7 +273,7 @@ class TestSummaryOutput:
 
     def test_table_shows_the_results(self, fitted_ot):
         _, results = fitted_ot
-        ci = results.infer(alpha=0.1, alternative="greater",
+        ci = results.conf_int(alpha=0.1, alternative="greater",
                               multitest_method="holm")
         text = ci.summary().as_text()
         for line in ("Method: OTExplainer (CPI)", "Number of units: 5",
@@ -270,16 +286,28 @@ class TestSummaryOutput:
             for value in values:
                 assert f"{value:.4f}" in text
 
+    def test_summary_gives_settings_and_table(self, fitted_ot):
+        pd = pytest.importorskip("pandas")
+        _, results = fitted_ot
+        for kwargs in ({}, {"target": "Z", "multitest_method": "holm"},
+                       {"groups": {"a": [0, 1], "b": [2]}}):
+            ci = results.conf_int(alternative="greater", **kwargs)
+            s = ci.summary()
+            assert s.settings == ci.settings
+            pd.testing.assert_frame_equal(s.table, ci.summary_frame())
+            s.settings["alpha"] = 0.5           # a copy
+            assert ci.settings["alpha"] == 0.05
+
     def test_summary_of_contributions_from_outside_an_explainer(self, fitted_ot):
-        from fdfi.inference import infer
+        from fdfi.inference import conf_int
 
         _, results = fitted_ot
-        text = infer(results.get_ueifs_X()).summary().as_text()
+        text = conf_int(results.get_ueifs_X()).summary().as_text()
         assert "Method:" not in text and "Number of units: 5" in text
 
     def test_exports(self, fitted_ot):
         _, results = fitted_ot
-        s = results.infer(
+        s = results.conf_int(
             alternative="greater", groups={"a_b": [0, 1], "c": [2]}).summary()
         latex = s.as_latex()
         assert latex.startswith("\\begin{table}") and "\\toprule" in latex
@@ -291,7 +319,7 @@ class TestSummaryOutput:
         import sys
 
         _, results = fitted_ot
-        s = results.infer().summary()
+        s = results.conf_int().summary()
         monkeypatch.setitem(sys.modules, "pandas", None)
         assert "Feature Importance Results" in s.as_text()
         s.as_latex(), s.as_html()
@@ -302,7 +330,7 @@ class TestResultEdgeCases:
         import sys
 
         explainer, results = fitted_ot
-        ci = results.infer()
+        ci = results.conf_int()
         monkeypatch.setitem(sys.modules, "pandas", None)
         for result in (results, ci):
             with pytest.raises(ImportError, match="pip install pandas"):
@@ -312,7 +340,7 @@ class TestResultEdgeCases:
     def test_frames_validate_names_and_target(self, fitted_ot):
         pytest.importorskip("pandas")
         explainer, results = fitted_ot
-        ci = results.infer(target="Z")
+        ci = results.conf_int(target="Z")
         for result in (results, ci):
             with pytest.raises(ValueError, match="feature_names"):
                 result.summary_frame(feature_names=["only_one"])
@@ -326,7 +354,7 @@ class TestResultEdgeCases:
     def test_group_names_and_adjusted_pvalues_in_frame(self, fitted_ot):
         pytest.importorskip("pandas")
         _, results = fitted_ot
-        ci = results.infer(
+        ci = results.conf_int(
             groups={"signal": [0, 1], "noise": [2, 3, 4]},
             multitest_method="bonferroni",
         )
@@ -423,7 +451,7 @@ class TestResultEdgeCases:
         assert results.method == "both"
         text = repr(results)
         assert "CPI and SCPI" in text and "get_phi_X()" in text
-        assert "get_phi_X_scpi()" in text and "infer_scpi()" in text
+        assert "get_phi_X_scpi()" in text and "conf_int_scpi()" in text
         for field in ("phi", "se", "std", "ueifs"):
             for space in ("X", "Z"):
                 cpi = getattr(results, f"get_{field}_{space}")()
@@ -435,11 +463,11 @@ class TestResultEdgeCases:
                 np.testing.assert_allclose(
                     scpi, getattr(single["scpi"], f"get_{field}_{space}")())
         assert not np.array_equal(results.get_phi_X(), results.get_phi_X_scpi())
-        for method, infer in (("cpi", results.infer),
-                                 ("scpi", results.infer_scpi)):
+        for method, conf_int in (("cpi", results.conf_int),
+                                 ("scpi", results.conf_int_scpi)):
             for kwargs in ({"alpha": 0.1, "target": "Z"},
                            {"groups": {"a": [0, 1], "b": [2]}}):
-                ci, expected = infer(**kwargs), single[method].infer(**kwargs)
+                ci, expected = conf_int(**kwargs), single[method].conf_int(**kwargs)
                 assert ci.settings["method"] == method and method.upper() in repr(ci)
                 assert ci.names == expected.names
                 np.testing.assert_allclose(ci.get_score(), expected.get_score())

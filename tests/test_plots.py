@@ -29,7 +29,7 @@ from fdfi.results import ConfIntResults
 
 
 def _ci(score, ci_lower, ci_upper, alternative="two-sided", **fields):
-    """ConfIntResults with the fields infer() always returns."""
+    """ConfIntResults with the fields conf_int() always returns."""
     score = np.asarray(score)
     data = {
         "score": score,

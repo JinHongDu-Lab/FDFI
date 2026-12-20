@@ -72,10 +72,10 @@ class ExplanationResults(_ResultBase):
 
     For FlowExplainer with ``method='both'`` the results hold both: fields
     without a suffix are CPI, and the SCPI fields have the suffix ``_scpi``
-    (``get_phi_X()`` and ``get_phi_X_scpi()``, and so on). :meth:`infer`
-    then tests CPI and :meth:`infer_scpi` SCPI.
+    (``get_phi_X()`` and ``get_phi_X_scpi()``, and so on). :meth:`conf_int`
+    then tests CPI and :meth:`conf_int_scpi` SCPI.
 
-    Inference is computed from the object itself: :meth:`infer` gives
+    Inference is computed from the object itself: :meth:`conf_int` gives
     confidence intervals and tests, and its ``summary()`` a formatted table.
     It can be called any number of times with different settings (for
     example significance levels, groups or margins), and calling the
@@ -88,16 +88,16 @@ class ExplanationResults(_ResultBase):
     --------
     >>> r1 = explainer(X1, y=y1)
     >>> r2 = explainer(X2, y=y2)           # r1 is unchanged
-    >>> r1.infer().get_score()
-    >>> r1.infer(alpha=0.1, alternative="greater")
-    >>> r1.infer(groups={"x0x1": [0, 1], "x2": [2]})
-    >>> print(r2.infer(multitest_method="fdr_bh").summary())
+    >>> r1.conf_int().get_score()
+    >>> r1.conf_int(alpha=0.1, alternative="greater")
+    >>> r1.conf_int(groups={"x0x1": [0, 1], "x2": [2]})
+    >>> print(r2.conf_int(multitest_method="fdr_bh").summary())
 
     With ``method='both'``:
 
     >>> rb = FlowExplainer(model, X_train, method="both")(X_test)
     >>> rb.get_phi_X(), rb.get_phi_X_scpi()      # CPI, SCPI
-    >>> rb.infer(), rb.infer_scpi()        # CPI, SCPI
+    >>> rb.conf_int(), rb.conf_int_scpi()        # CPI, SCPI
     """
 
     def __init__(
@@ -161,8 +161,8 @@ class ExplanationResults(_ResultBase):
            ``sqrt(n)``, and ``get_phi_X()`` sets the estimate of a feature
            with a negative mean to 0, so their mean and standard error differ
            from ``get_phi_X()`` and ``get_se_X()``. Do not compute inference
-           from them directly: use ``results.infer()``, or
-           ``fdfi.inference.infer(ueifs, n_folds=results.n_folds)``.
+           from them directly: use ``results.conf_int()``, or
+           ``fdfi.inference.conf_int(ueifs, n_folds=results.n_folds)``.
         """
         return self._ueifs("ueifs_X")
 
@@ -176,8 +176,8 @@ class ExplanationResults(_ResultBase):
            ``sqrt(n)``, and ``get_phi_Z()`` sets the estimate of a feature
            with a negative mean to 0, so their mean and standard error differ
            from ``get_phi_Z()`` and ``get_se_Z()``. Do not compute inference
-           from them directly: use ``results.infer()``, or
-           ``fdfi.inference.infer(ueifs, n_folds=results.n_folds)``.
+           from them directly: use ``results.conf_int()``, or
+           ``fdfi.inference.conf_int(ueifs, n_folds=results.n_folds)``.
         """
         return self._ueifs("ueifs_Z")
 
@@ -252,7 +252,7 @@ class ExplanationResults(_ResultBase):
     # ------------------------------------------------------------------
     # Inference
     # ------------------------------------------------------------------
-    def infer(
+    def conf_int(
         self,
         alpha: float = 0.05,
         target: str = "X",
@@ -338,10 +338,10 @@ class ExplanationResults(_ResultBase):
         Examples
         --------
         >>> results = explainer(X_test, y=y_test)
-        >>> ci = results.infer(alpha=0.05, alternative="greater")
+        >>> ci = results.conf_int(alpha=0.05, alternative="greater")
         >>> ci.get_score(), ci.get_pvalue()
-        >>> results.infer(alpha=0.1)            # another level, same data
-        >>> results.infer(groups={"a": [0, 1], "b": [2]}, target="Z")
+        >>> results.conf_int(alpha=0.1)            # another level, same data
+        >>> results.conf_int(groups={"a": [0, 1], "b": [2]}, target="Z")
         """
         # Imported here: fdfi.inference imports this module.
         from .inference import group_scores, wald_inference
@@ -349,7 +349,7 @@ class ExplanationResults(_ResultBase):
         target = self._check_target(target)
         n = self.n or 0
         if n < 2:
-            raise ValueError("infer() needs at least two explained observations.")
+            raise ValueError("conf_int() needs at least two explained observations.")
         if groups is not None:
             # Group standard errors need the pseudo outcomes of each observation.
             ueifs = self._ueifs(f"ueifs_{target}")
@@ -381,18 +381,20 @@ class ExplanationResults(_ResultBase):
         )
         ci.settings["explainer"] = self.explainer_name
         ci.settings["method"] = "cpi" if self.method == "both" else self.method
+        if groups is not None:
+            ci.settings["threshold_null"] = threshold_null
         return ci
 
-    def infer_scpi(self, *args: Any, **kwargs: Any) -> "ConfIntResults":
+    def conf_int_scpi(self, *args: Any, **kwargs: Any) -> "ConfIntResults":
         """
-        Compute the inference of :meth:`infer` for SCPI.
+        Compute the inference of :meth:`conf_int` for SCPI.
 
         Available for the results of FlowExplainer with ``method='both'``.
-        Takes the same arguments as :meth:`infer`.
+        Takes the same arguments as :meth:`conf_int`.
         """
         if self.method != "both":
             raise ValueError(
-                "infer_scpi() needs the results of FlowExplainer(method='both')"
+                "conf_int_scpi() needs the results of FlowExplainer(method='both')"
             )
         fields = ("phi_X", "se_X", "phi_Z", "se_Z", "ueifs_X", "ueifs_Z")
         scpi = ExplanationResults(
@@ -402,7 +404,7 @@ class ExplanationResults(_ResultBase):
             n_folds=self.n_folds,
             method="scpi",
         )
-        return scpi.infer(*args, **kwargs)
+        return scpi.conf_int(*args, **kwargs)
 
     def __repr__(self) -> str:
         try:
@@ -431,12 +433,12 @@ class ExplanationResults(_ResultBase):
                         f"    feature {j}: {phi[j]:.4f} (se {se[j]:.4f})"
                     )
             lines.append(
-                "  Use .summary_frame() for the full table; .infer() for inference."
+                "  Use .summary_frame() for the full table; .conf_int() for inference."
             )
             if method == "both":
                 lines.append(
                     "  These are for CPI; for SCPI use the _scpi getters and "
-                    ".infer_scpi()."
+                    ".conf_int_scpi()."
                 )
             return "\n".join(lines)
         except Exception:
@@ -448,7 +450,7 @@ class ExplanationResults(_ResultBase):
 
 class ConfIntResults(_ResultBase):
     """
-    Inference results returned by :meth:`ExplanationResults.infer`.
+    Inference results returned by :meth:`ExplanationResults.conf_int`.
 
     Read each field through its ``get_*()`` method. ``get_ci()`` returns the
     ``(lower, upper)`` arrays. Arrays have one entry per feature, or per group
@@ -460,8 +462,10 @@ class ConfIntResults(_ResultBase):
     The dictionary ``settings`` holds the settings with a single value:
     ``explainer``, ``method`` ('cpi' or 'scpi'), ``target``, ``alpha``,
     ``alternative``, ``multitest_method``, ``margin`` (the ``m`` of
-    ``H0: phi <= m``) and ``margin_method`` (the rule that set it: 'fixed',
-    'gap' or 'mixture'). ``summary()`` gives a formatted table.
+    ``H0: phi <= m``), ``margin_method`` (the rule that set it: 'fixed',
+    'gap' or 'mixture'), ``margin_quantile``, ``var_floor_method``,
+    ``var_floor_c``, ``var_floor_quantile`` and ``threshold_null`` (``None``
+    without ``groups``). ``summary()`` gives a formatted table.
     """
 
     def __init__(
@@ -578,7 +582,8 @@ class ConfIntResults(_ResultBase):
         """Return these results as a formatted table.
 
         Nothing is computed again. ``print()`` shows the table, and
-        ``as_text()``, ``as_latex()`` and ``as_html()`` export it.
+        ``as_text()``, ``as_latex()`` and ``as_html()`` export it. The
+        settings and the results are in its ``settings`` and ``table``.
         """
         return FeatureImportanceSummary(self)
 
@@ -635,14 +640,17 @@ class FeatureImportanceSummary:
     Formatted table of inference results, returned by
     :meth:`ConfIntResults.summary`.
 
-    It only displays the results: ``print(s)`` shows the table, and
-    ``as_text()``, ``as_latex()`` and ``as_html()`` export it. Read the values
-    from the :class:`ConfIntResults`.
+    ``print()`` shows the table, and ``as_text()``, ``as_latex()`` and
+    ``as_html()`` export it. ``settings`` and ``table`` give the settings and
+    the results of the inference. They are read from the
+    :class:`ConfIntResults`, and nothing is computed again.
 
     Examples
     --------
-    >>> ci = results.infer(alternative="greater")
+    >>> ci = results.conf_int(alternative="greater")
     >>> print(ci.summary())
+    >>> ci.summary().settings["margin"]
+    >>> ci.summary().table["pvalue"]
     >>> ci.summary().as_latex()
     """
 
@@ -659,6 +667,17 @@ class FeatureImportanceSummary:
         self._notes = list(ci._null_hypothesis())
         if len(ci._data["margin_units"]):
             self._notes.append("(m) The estimate of this unit is m, so its z is 0.")
+
+    @property
+    def settings(self) -> Dict[str, Any]:
+        """Settings of the inference, as in :attr:`ConfIntResults.settings`."""
+        return dict(self._ci.settings)
+
+    @property
+    def table(self):
+        """Results as a :class:`pandas.DataFrame`, as returned by
+        :meth:`ConfIntResults.summary_frame`."""
+        return self._ci.summary_frame()
 
     # ------------------------------------------------------------------
     # Table contents

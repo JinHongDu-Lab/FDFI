@@ -2,11 +2,11 @@
 
 ## [Unreleased]
 ### Changed
-- **Inference is a method of the results object**: ``results.infer()``
+- **Inference is a method of the results object**: ``results.conf_int()``
   replaces ``explainer.conf_int()``. The old method used the results saved by
   the explainer's last call, so calling the explainer on new data silently
   changed the inference for earlier results.
-  ``results.infer(...)`` now uses only the values held by ``results``, can
+  ``results.conf_int(...)`` now uses only the values held by ``results``, can
   be called repeatedly with different settings (e.g. significance levels,
   groups or margins), and is not affected by later calls. The results also
   hold the per-sample pseudo outcomes (UEIFs), read with ``get_ueifs_X()`` and
@@ -14,40 +14,43 @@
   ``explainer.conf_int()``, ``explainer.summary()`` and the deprecated
   ``explainer.group_importance()`` were removed; replace
   ``explainer(X); explainer.conf_int(...)`` with
-  ``results = explainer(X); results.infer(...)``. The results of
+  ``results = explainer(X); results.conf_int(...)``. The results of
   ``Crossfitting`` on new data (``cf(X_new)``) hold no pseudo outcomes, so
   ``get_ueifs_X()``, ``get_ueifs_Z()`` and group inference on them raise
   ``ValueError`` with the reason. The results of ``cf()`` record the number
   of folds ``results.n_folds``; their pseudo outcomes are pooled over the
   folds, so inference from them uses
-  ``fdfi.inference.infer(ueifs, n_folds=results.n_folds)`` or
-  ``results.infer()``.
+  ``fdfi.inference.conf_int(ueifs, n_folds=results.n_folds)`` or
+  ``results.conf_int()``.
 - **CPI and SCPI are named in the results**: ``results.method`` records the
   importance method, and the summary table shows it (``Method: OTExplainer
   (CPI)``). For FlowExplainer with ``method='both'``, the getters without a
   suffix still return CPI and the ``_scpi`` getters SCPI, now also for the
   pseudo outcomes (``get_ueifs_X_scpi()``, ``get_ueifs_Z_scpi()``).
-  ``results.infer()`` tests CPI, and the new ``results.infer_scpi()``,
+  ``results.conf_int()`` tests CPI, and the new ``results.conf_int_scpi()``,
   with the same arguments, SCPI.
 - **``ConfIntResults`` holds all inference results**: one value per feature or
   group is read with the ``get_*()`` methods, and the settings with a single
   value are in the dictionary ``ci.settings`` (``explainer``, ``method``,
-  ``target``, ``alpha``, ``alternative``, ``multitest_method``, ``margin`` and
-  ``margin_method``, the rule that set the margin). **Breaking:** replace
+  ``target``, ``alpha``, ``alternative``, ``multitest_method``, ``margin``,
+  ``margin_method``, the rule that set the margin, ``margin_quantile``,
+  ``var_floor_method``, ``var_floor_c``, ``var_floor_quantile`` and, for
+  groups, ``threshold_null``). **Breaking:** replace
   ``get_groups()`` with ``names``, and ``get_alternative()``,
   ``get_multitest_method()``, ``get_margin()``, ``get_margin_method()`` and
   the attributes ``alpha`` and ``target`` with ``ci.settings[...]``.
-- **``ci.summary()`` formats the results of ``infer()``** without computing
-  them again: ``print(results.infer(...).summary())`` shows the table,
+- **``ci.summary()`` formats the results of ``conf_int()``** without computing
+  them again: ``print(results.conf_int(...).summary())`` shows the table,
   ``as_text()``, ``as_latex()`` and ``as_html()`` export it, and Jupyter
-  displays it as HTML. It replaces ``explainer.summary(...)``, which printed
+  displays it as HTML. ``ci.summary().settings`` and ``ci.summary().table``
+  give the settings and the results behind the table. It replaces ``explainer.summary(...)``, which printed
   the table, or returned it as a string with ``print_output=False``.
 - **Breaking:** ``to_frame()`` of both result objects was renamed
   ``summary_frame()``, as in statsmodels.
 - **Breaking:** ``ExplanationResults.importance()`` and ``top_features()`` were
   removed; use ``get_phi_X()`` or ``get_phi_Z()``, and
   ``summary_frame(sort=True)`` for the features ordered by importance.
-- **Inference output states its null hypothesis**: ``infer()`` tests
+- **Inference output states its null hypothesis**: ``conf_int()`` tests
   ``H0: phi <= m`` and its intervals are for ``phi``, but the output did not
   show ``m`` beside them, so an interval above 0 with ``p = 0.5`` looked
   contradictory when ``m`` was chosen from the estimates. The summary table
@@ -64,7 +67,7 @@
 
 ### Added
 - ``fdfi.inference`` holds the Wald inference shared by explainers.
-  ``fdfi.inference.infer(ueifs, ...)`` applies ``infer()`` to
+  ``fdfi.inference.conf_int(ueifs, ...)`` applies ``conf_int()`` to
   per-observation contributions computed outside an explainer, with
   ``n_folds`` for the cross-fitted scale ``sqrt(n (K - 1) / K)``.
 
@@ -75,7 +78,7 @@
   tensor that requires grad; the values are unchanged.
 
 ### Replication
-- The benchmark computes its tests with ``fdfi.inference.infer`` (fixed
+- The benchmark computes its tests with ``fdfi.inference.conf_int`` (fixed
   margin 0, one-sided, fixed variance floor of Appendix B) instead of its own
   function, and sets the FDFI resampling pool with ``set_flow()``; the numbers
   are unchanged.

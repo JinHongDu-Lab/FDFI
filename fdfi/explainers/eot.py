@@ -215,7 +215,7 @@ class EOTExplainer(Explainer):
         ExplanationResults
             Importance and uncertainty estimates in X- and
             Z-space, with ``get_*()`` accessors, ``summary_frame()`` and
-            ``infer()``.
+            ``conf_int()``.
         """
         return self._explain(X, y)
 

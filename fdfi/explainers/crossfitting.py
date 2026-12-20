@@ -15,7 +15,7 @@ _NO_UEIFS_NEW_DATA = (
     "{K} fold explainers computes pseudo outcomes for X_new, and only their "
     "averaged estimates and pooled standard errors are kept, so there are no "
     "pseudo outcomes of each observation. get_ueifs_X(), get_ueifs_Z() and group "
-    "inference (infer(groups=...)) need them; use the results of cf(), the "
+    "inference (conf_int(groups=...)) need them; use the results of cf(), the "
     "cross-fitted run on the data, or explain X_new with a single explainer."
 )
 
@@ -34,19 +34,19 @@ class Crossfitting(Explainer):
     nuisance cross-fitting.  A callable ``model`` is not refitted.
 
     The results of the cross-fitted run (``results = explainer()``) support
-    ``results.infer()``, also with ``groups``.
+    ``results.conf_int()``, also with ``groups``.
     They hold the held-out pseudo outcomes of each observation
     (``get_ueifs_X()``, ``get_ueifs_Z()``) and the number of folds
     ``results.n_folds``; standard errors use ``sqrt(n (K - 1) / K)``, so do
     not compute inference from the pseudo outcomes directly, but use
-    ``results.infer()`` or
-    ``fdfi.inference.infer(ueifs, n_folds=results.n_folds)``.
+    ``results.conf_int()`` or
+    ``fdfi.inference.conf_int(ueifs, n_folds=results.n_folds)``.
 
     The results of scoring new data (``explainer(X_new)``) average the
     estimates of the fold explainers and pool their standard errors, and keep
     no pseudo outcomes of each observation: they support feature-level
-    ``infer()``, while ``get_ueifs_X()``, ``get_ueifs_Z()`` and
-    ``infer(groups=...)`` raise ``ValueError``.
+    ``conf_int()``, while ``get_ueifs_X()``, ``get_ueifs_Z()`` and
+    ``conf_int(groups=...)`` raise ``ValueError``.
 
     Parameters
     ----------
@@ -176,7 +176,7 @@ class Crossfitting(Explainer):
         -------
         ExplanationResults
             Result with ``get_*()`` accessors, ``summary_frame()`` and
-            ``infer()``. Same fields as OT / Flow:
+            ``conf_int()``. Same fields as OT / Flow:
             ``phi_X, std_X, se_X, phi_Z, std_Z, se_Z``.
         """
         if X is not None:
@@ -280,7 +280,7 @@ class Crossfitting(Explainer):
         # Null-threshold for the feature estimates: zero out features whose mean
         # UEIF is negative (matches the DFI paper: features with E[UEIF] < 0
         # have no evidence of importance). Applied to a *copy* so that the
-        # stored pseudo outcomes remain unthresholded — infer(groups=...)
+        # stored pseudo outcomes remain unthresholded — conf_int(groups=...)
         # can then apply its own threshold_null flag on the raw arrays.
         ueifs_X_thresh = ueifs_X.copy()
         ueifs_Z_thresh = ueifs_Z.copy()
@@ -309,7 +309,7 @@ class Crossfitting(Explainer):
             "ueifs_Z": ueifs_Z,
         }
         self._last_n = n_eff
-        # infer(groups=...) uses the same sqrt(n (K-1)/K) scale.
+        # conf_int(groups=...) uses the same sqrt(n (K-1)/K) scale.
         return ExplanationResults(
             results, explainer_name=type(self).__name__, n=n_eff, n_folds=n_folds,
             method=self._fold_method(),

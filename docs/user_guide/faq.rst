@@ -66,7 +66,7 @@ feature is treated as continuous.  Binary or ordinal features can be included
 as numeric columns, but the Gaussian disentangling map is then only an
 approximation.  Nominal features with several levels should be encoded before
 fitting the model and the explainer; reporting their importance as a group
-(``infer(groups=...)``) aggregates the encoded columns.  There is no built-in Gower or mixed-type cost.
+(``conf_int(groups=...)``) aggregates the encoded columns.  There is no built-in Gower or mixed-type cost.
 
 Statistical Inference Questions
 -------------------------------
@@ -74,12 +74,12 @@ Statistical Inference Questions
 How do I get confidence intervals?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Use the ``infer()`` method after computing importance:
+Use the ``conf_int()`` method after computing importance:
 
 .. code-block:: python
 
    results = explainer(X_test)
-   ci = results.infer(alpha=0.05, alternative="two-sided")
+   ci = results.conf_int(alpha=0.05, alternative="two-sided")
 
    print("Estimates:", ci.get_score())
    print("CI Lower:", ci.get_ci_lower())
@@ -97,7 +97,7 @@ the upper quantile of the *smaller* (noise) component is used as the floor.
 
 .. code-block:: python
 
-   ci = results.infer(
+   ci = results.conf_int(
        variance_floor_q=0.90,       # quantile of the noise component (default)
    )
 
@@ -110,7 +110,7 @@ The **margin** is a threshold for practical significance. Instead of testing
 
 .. code-block:: python
 
-   ci = results.infer(
+   ci = results.conf_int(
        margin=0.01,  # Only significant if importance > 0.01
        alternative="greater",
    )
@@ -118,14 +118,14 @@ The **margin** is a threshold for practical significance. Instead of testing
 How do I run a one-sided test?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Pass ``alternative='greater'`` (or ``'less'``) to :meth:`~fdfi.results.ExplanationResults.infer`.
+Pass ``alternative='greater'`` (or ``'less'``) to :meth:`~fdfi.results.ExplanationResults.conf_int`.
 The resulting CI has an open bound (``+inf`` or ``-inf``), and
 :func:`~fdfi.plots.confidence_interval_plot` renders it automatically with a
 caret stub.
 
 .. code-block:: python
 
-   ci = results.infer(alpha=0.05, alternative="greater")
+   ci = results.conf_int(alpha=0.05, alternative="greater")
    from fdfi.plots import confidence_interval_plot
    confidence_interval_plot(ci, feature_names=feature_names)
 
@@ -135,11 +135,11 @@ variance floors, and FDR correction.
 How do I correct for multiple testing?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Pass ``multitest_method`` to :meth:`~fdfi.results.ExplanationResults.infer`:
+Pass ``multitest_method`` to :meth:`~fdfi.results.ExplanationResults.conf_int`:
 
 .. code-block:: python
 
-   ci = results.infer(alpha=0.05, multitest_method="fdr_bh")
+   ci = results.conf_int(alpha=0.05, multitest_method="fdr_bh")
    # ci.get_pvalue_adj() contains Benjamini-Hochberg adjusted p-values
    # ci.get_reject_null() reflects the adjusted decision
 

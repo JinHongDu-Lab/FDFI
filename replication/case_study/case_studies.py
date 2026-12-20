@@ -161,8 +161,8 @@ pd.DataFrame({
 }).to_csv(OUT_DIR / "case1_feature_scores.csv", index=False)
 
 # Feature-level inference
-ci_X = eot_results.infer(target="X")
-ci_Z = eot_results.infer(target="Z")
+ci_X = eot_results.conf_int(target="X")
+ci_Z = eot_results.conf_int(target="Z")
 
 print("=== X-space feature summary ===")
 print(ci_X.summary())
@@ -171,7 +171,7 @@ print("\n=== Z-space feature summary ===")
 print(ci_Z.summary())
 
 # Group-level inference
-group_ci = eot_results.infer(
+group_ci = eot_results.conf_int(
     target="X",
     groups=df_groups,
     threshold_null=True,
@@ -188,7 +188,7 @@ res_df.to_csv(OUT_DIR / "case1_group_results_X.csv", index=False)
 print("=== X-space group summary ===")
 print(group_ci.summary())
 print("\n=== Z-space group summary ===")
-print(eot_results.infer(
+print(eot_results.conf_int(
     target="Z",
     groups=df_groups,
     threshold_null=True,
@@ -479,7 +479,7 @@ print(f"results.get_se_X().shape: {results.get_se_X().shape}")
 print(f"results.get_ueifs_X().shape: {results.get_ueifs_X().shape}")
 
 # Feature-level inference (Section 5.5)
-ci = results.infer(
+ci = results.conf_int(
     alternative='greater',
     multitest_method='fdr_bh',
 )
@@ -561,7 +561,7 @@ clinical_groups = {
     ],
 }
 
-clinical_group_ci = results.infer(
+clinical_group_ci = results.conf_int(
     alternative='greater',
     groups=clinical_groups,
     multitest_method='fdr_bh',

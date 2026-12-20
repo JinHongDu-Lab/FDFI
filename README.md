@@ -77,19 +77,21 @@ se_X = results.get_se_X()
 # With pandas installed: results.summary_frame(sort=True)
 
 # Confidence intervals (post-hoc)
-ci = results.infer(alpha=0.05, target="X", alternative="two-sided")
+ci = results.conf_int(alpha=0.05, target="X", alternative="two-sided")
 lower, upper = ci.get_ci()
 pvalues = ci.get_pvalue()
 
 # With multiple testing correction (e.g., FDR control)
-ci_fdr = results.infer(multitest_method="fdr_bh")
+ci_fdr = results.conf_int(multitest_method="fdr_bh")
 ci_fdr.settings["margin"]           # settings of the inference (here the margin m)
 ci_fdr.summary_frame()                   # results as a pandas DataFrame
 print(ci_fdr.summary())             # formatted table
+ci_fdr.summary().settings           # settings behind the table
+ci_fdr.summary().table              # results in the table as a DataFrame
 ci_fdr.summary().as_latex()         # also as_text(), as_html()
 ```
 
-Inference is a method of the results of each call: `results.infer()` uses
+Inference is a method of the results of each call: `results.conf_int()` uses
 only the values held by `results`, so it can be called repeatedly with
 different settings, and calling the explainer on new data returns new results
 without changing earlier ones.
@@ -132,7 +134,7 @@ diagnostics_plot(explainer.diagnostics, feature_names=feature_names, show=False)
 
 ### Confidence-interval defaults
 
-By default, `infer()` uses:
+By default, `conf_int()` uses:
 
 - `var_floor_method="mixture"`
 - `margin_method="auto"`: the margin is 0 for fewer than 10 units, the gap rule is used for fewer than 30 units, and the mixture rule otherwise. A margin chosen from the estimates is exploratory; the summary table states the null hypothesis and the margin it tests against.
@@ -195,7 +197,7 @@ results = explainer(X_test)
 # results.get_phi_X(): same as phi_Z (Z-space methods)
 
 # Confidence intervals
-ci = results.infer(alpha=0.05, target="Z", alternative="two-sided")
+ci = results.conf_int(alpha=0.05, target="Z", alternative="two-sided")
 ```
 
 ### Explainer diagnostics

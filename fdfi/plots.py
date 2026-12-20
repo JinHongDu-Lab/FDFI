@@ -982,7 +982,7 @@ def confidence_interval_plot(
     **kwargs: Any,
 ):
     """
-    Plot FDFI confidence intervals from ``infer()`` output.
+    Plot FDFI confidence intervals from ``conf_int()`` output.
 
     For two-sided CIs both error bar arms are drawn with flat caps.  For
     one-sided CIs (``alternative='greater'`` or ``'less'``) the open arm is
@@ -993,7 +993,7 @@ def confidence_interval_plot(
     Parameters
     ----------
     ci_results : ConfIntResults
-        Results returned by ``results.infer()``.
+        Results returned by ``results.conf_int()``.
     feature_names : sequence of str, optional
         Feature names. If ``ci_results`` contains ``groups``, those group names
         are used by default.
@@ -1024,16 +1024,16 @@ def confidence_interval_plot(
 
     Examples
     --------
-    >>> ci = results.infer(alpha=0.05, target="X")
+    >>> ci = results.conf_int(alpha=0.05, target="X")
     >>> confidence_interval_plot(ci, feature_names=feature_names, show=False)
 
-    >>> ci_one = results.infer(alpha=0.05, alternative="greater")
+    >>> ci_one = results.conf_int(alpha=0.05, alternative="greater")
     >>> confidence_interval_plot(ci_one, feature_names=feature_names, show=False)
     """
     if not isinstance(ci_results, ConfIntResults):
         raise TypeError(
             "confidence_interval_plot() takes the ConfIntResults object "
-            f"returned by results.infer(), not {type(ci_results).__name__}."
+            f"returned by results.conf_int(), not {type(ci_results).__name__}."
         )
     score = _as_1d(ci_results.get_score(), "ci_results.get_score()")
     lower, upper = ci_results.get_ci()

@@ -616,7 +616,7 @@ class FlowExplainer(Explainer):
         -------
         ExplanationResults
             Result with ``get_*()`` accessors, ``summary_frame()`` and
-            ``infer()``. Contains:
+            ``conf_int()``. Contains:
             - phi_Z: Z-space importance (d,) - CPI or SCPI depending on method
             - std_Z: Standard deviation (d,)
             - se_Z: Standard error (d,)

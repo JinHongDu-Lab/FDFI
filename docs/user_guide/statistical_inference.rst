@@ -58,7 +58,7 @@ and is especially useful when the number of features is large.
 
 .. code-block:: python
 
-   ci = results.infer(
+   ci = results.conf_int(
        alpha=0.05,
        variance_floor_q=0.90,     # quantile of the noise component (default 0.90)
        variance_floor_method="mixture",
@@ -69,7 +69,7 @@ and is especially useful when the number of features is large.
 The Margin Parameter
 --------------------
 
-``infer()`` tests the null hypothesis ``H0: phi_j <= m`` for a margin
+``conf_int()`` tests the null hypothesis ``H0: phi_j <= m`` for a margin
 ``m >= 0``. Feature importance is a quadratic functional, so at
 ``phi_j = 0`` its influence function degenerates and Wald intervals are not
 valid near zero. Testing a small practical null ``phi_j <= m``, like the
@@ -110,7 +110,7 @@ floor:
 
 .. code-block:: python
 
-   ci = results.infer(
+   ci = results.conf_int(
        alternative="greater",
        margin_method="fixed", margin=0.0,
        var_floor_method="fixed",
@@ -150,7 +150,7 @@ margin is not significant.
 .. code-block:: python
 
    # One-sided test (greater)
-   ci = results.infer(alpha=0.05, alternative="greater")
+   ci = results.conf_int(alpha=0.05, alternative="greater")
 
    from fdfi.plots import confidence_interval_plot
    confidence_interval_plot(ci, feature_names=feature_names)
@@ -169,7 +169,7 @@ is inflated.  Pass ``multitest_method`` to apply one of the
 
 .. code-block:: python
 
-   ci = results.infer(
+   ci = results.conf_int(
        alpha=0.05,
        alternative="greater",
        multitest_method="fdr_bh",   # Benjamini-Hochberg FDR control
@@ -217,7 +217,7 @@ which accepts any explainer class:
        random_state=42,
    )
    results = cf()                     # cross-fit on X_background
-   ci = results.infer(alpha=0.05)
+   ci = results.conf_int(alpha=0.05)
 
 Cross-fitting is especially helpful when ``len(X_background)`` is small
 (< 200) and the number of features is large.  See
@@ -251,7 +251,7 @@ Complete Example
    summary_bar(results.get_phi_X(), results.get_se_X(), feature_names=feature_names)
 
    # One-sided confidence intervals (greater) with FDR correction
-   ci = results.infer(
+   ci = results.conf_int(
        alpha=0.05,
        alternative="greater",
        multitest_method="fdr_bh",

@@ -106,7 +106,7 @@ class OTExplainer(Explainer):
     >>> print(results.get_phi_X())        # global importance, X-space
     >>> print(results.get_phi_Z())        # global importance, Z-space
     >>>
-    >>> ci = results.infer(alpha=0.05, alternative="greater")
+    >>> ci = results.conf_int(alpha=0.05, alternative="greater")
     >>> summary_bar(results.get_phi_X(), results.get_se_X(), show=False)
     """
     def __init__(
@@ -155,7 +155,7 @@ class OTExplainer(Explainer):
         ExplanationResults
             Importance and uncertainty estimates in X- and
             Z-space, with ``get_*()`` accessors, ``summary_frame()`` and
-            ``infer()``.
+            ``conf_int()``.
         """
         return self._explain(X, y)
 
