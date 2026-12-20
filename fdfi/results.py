@@ -5,7 +5,6 @@ Values are read through explicit ``get_*()`` methods. The containers also
 provide convenience methods and an informative printed summary.
 """
 
-import inspect
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -16,7 +15,7 @@ def _require_pandas():
         import pandas as pd
     except ImportError as exc:  # pragma: no cover
         raise ImportError(
-            "to_frame() returns a pandas DataFrame. Install pandas to use it "
+            "summary_frame() returns a pandas DataFrame. Install pandas to use it "
             "(pip install pandas)."
         ) from exc
     return pd
@@ -71,16 +70,14 @@ class ExplanationResults(_ResultBase):
     with ``get_ueifs_X()`` and ``get_ueifs_Z()``. ``method`` records whether
     they are CPI or SCPI.
 
-    For FlowExplainer with ``method='both'`` the results hold both, and every
-    field is named with its method: ``get_phi_X_cpi()`` and
-    ``get_phi_X_scpi()``, ``get_ueifs_X_cpi()`` and ``get_ueifs_X_scpi()``,
-    and so on. The getters without a suffix then raise ``ValueError``, and
-    ``conf_int()``, ``summary()``, ``importance()``, ``top_features()`` and
-    ``to_frame()`` need ``method='cpi'`` or ``method='scpi'``.
+    For FlowExplainer with ``method='both'`` the results hold both: fields
+    without a suffix are CPI, and the SCPI fields have the suffix ``_scpi``
+    (``get_phi_X()`` and ``get_phi_X_scpi()``, and so on). :meth:`infer`
+    then tests CPI and :meth:`infer_scpi` SCPI.
 
-    Inference is computed from the object itself: :meth:`conf_int` gives
-    confidence intervals and tests and :meth:`summary` a formatted table.
-    Both can be called any number of times with different settings (for
+    Inference is computed from the object itself: :meth:`infer` gives
+    confidence intervals and tests, and its ``summary()`` a formatted table.
+    It can be called any number of times with different settings (for
     example significance levels, groups or margins), and calling the
     explainer again on other data returns a new object without changing
     this one. The arrays are copied when the object is created and are
@@ -91,19 +88,17 @@ class ExplanationResults(_ResultBase):
     --------
     >>> r1 = explainer(X1, y=y1)
     >>> r2 = explainer(X2, y=y2)           # r1 is unchanged
-    >>> r1.conf_int().get_score()
-    >>> r1.conf_int(alpha=0.1, alternative="greater")
-    >>> r1.conf_int(groups={"x0x1": [0, 1], "x2": [2]})
-    >>> print(r2.summary(multitest_method="fdr_bh"))
+    >>> r1.infer().get_score()
+    >>> r1.infer(alpha=0.1, alternative="greater")
+    >>> r1.infer(groups={"x0x1": [0, 1], "x2": [2]})
+    >>> print(r2.infer(multitest_method="fdr_bh").summary())
 
     With ``method='both'``:
 
     >>> rb = FlowExplainer(model, X_train, method="both")(X_test)
-    >>> rb.get_phi_X_cpi(), rb.get_phi_X_scpi()
-    >>> rb.conf_int(method="scpi", alternative="greater")
+    >>> rb.get_phi_X(), rb.get_phi_X_scpi()      # CPI, SCPI
+    >>> rb.infer(), rb.infer_scpi()        # CPI, SCPI
     """
-
-    _METHODS = ("cpi", "scpi")
 
     def __init__(
         self,
@@ -117,8 +112,8 @@ class ExplanationResults(_ResultBase):
         self._data = _frozen_copy(data)
         self.explainer_name = explainer_name
         self.n = n
-        #: Importance method of the fields: 'cpi', 'scpi', 'both' (fields
-        #: named ``*_cpi`` and ``*_scpi``) or None when not recorded.
+        #: Importance method of the fields: 'cpi', 'scpi', 'both' (CPI, and
+        #: SCPI in the fields named ``*_scpi``) or None when not recorded.
         self.method = method
         #: Number of cross-fitting folds the results come from (1 when not
         #: cross-fitted); standard errors use sqrt(n (K-1)/K) when K > 1.
@@ -126,68 +121,35 @@ class ExplanationResults(_ResultBase):
         # Why the results hold no pseudo outcomes of each observation, if so.
         self._no_ueifs_reason = no_ueifs_reason
 
-    def _get(self, key: str) -> np.ndarray:
-        """Return field ``key``; with both methods, an unsuffixed field
-        raises an error that names the ``_cpi`` and ``_scpi`` getters."""
-        if key not in self._data and self.method == "both" and not key.endswith(
-            ("_cpi", "_scpi")
-        ):
-            raise ValueError(
-                "These results hold CPI and SCPI (FlowExplainer method='both'); "
-                f"use get_{key}_cpi() or get_{key}_scpi()."
-            )
-        return self._data[key]
-
     def _ueifs(self, key: str) -> np.ndarray:
         """Return the pseudo outcomes ``key``, explaining why when missing."""
         if key not in self._data and self._no_ueifs_reason:
             raise ValueError(self._no_ueifs_reason)
-        return self._get(key)
-
-    def _suffix(self, method: Optional[str]) -> str:
-        """Field suffix of ``method``: '_cpi'/'_scpi' with both methods, ''
-        otherwise; checks that the results hold ``method``."""
-        if method is not None and method not in self._METHODS:
-            raise ValueError(f"method must be 'cpi' or 'scpi', got {method!r}")
-        if self.method == "both":
-            if method is None:
-                raise ValueError(
-                    "These results hold CPI and SCPI (FlowExplainer "
-                    "method='both'); pass method='cpi' or method='scpi'."
-                )
-            return f"_{method}"
-        if method is not None and method != self.method:
-            held = self.method.upper() if self.method else "an unrecorded method"
-            raise ValueError(
-                f"These results hold {held} only, not {method.upper()}; "
-                "explain with FlowExplainer(method='both') or with the "
-                f"explainer's method='{method}' to obtain it."
-            )
-        return ""
+        return self._data[key]
 
     def get_phi_X(self) -> np.ndarray:
         """Return original-space importance estimates."""
-        return self._get("phi_X")
+        return self._data["phi_X"]
 
     def get_phi_Z(self) -> np.ndarray:
         """Return latent-space importance estimates."""
-        return self._get("phi_Z")
+        return self._data["phi_Z"]
 
     def get_se_X(self) -> np.ndarray:
         """Return original-space standard errors."""
-        return self._get("se_X")
+        return self._data["se_X"]
 
     def get_se_Z(self) -> np.ndarray:
         """Return latent-space standard errors."""
-        return self._get("se_Z")
+        return self._data["se_Z"]
 
     def get_std_X(self) -> np.ndarray:
         """Return original-space per-sample standard deviations."""
-        return self._get("std_X")
+        return self._data["std_X"]
 
     def get_std_Z(self) -> np.ndarray:
         """Return latent-space per-sample standard deviations."""
-        return self._get("std_Z")
+        return self._data["std_Z"]
 
     def get_ueifs_X(self) -> np.ndarray:
         """Return original-space pseudo outcomes, shape (n, d).
@@ -199,8 +161,8 @@ class ExplanationResults(_ResultBase):
            ``sqrt(n)``, and ``get_phi_X()`` sets the estimate of a feature
            with a negative mean to 0, so their mean and standard error differ
            from ``get_phi_X()`` and ``get_se_X()``. Do not compute inference
-           from them directly: use ``results.conf_int()``, or
-           ``fdfi.inference.conf_int(ueifs, n_folds=results.n_folds)``.
+           from them directly: use ``results.infer()``, or
+           ``fdfi.inference.infer(ueifs, n_folds=results.n_folds)``.
         """
         return self._ueifs("ueifs_X")
 
@@ -214,66 +176,34 @@ class ExplanationResults(_ResultBase):
            ``sqrt(n)``, and ``get_phi_Z()`` sets the estimate of a feature
            with a negative mean to 0, so their mean and standard error differ
            from ``get_phi_Z()`` and ``get_se_Z()``. Do not compute inference
-           from them directly: use ``results.conf_int()``, or
-           ``fdfi.inference.conf_int(ueifs, n_folds=results.n_folds)``.
+           from them directly: use ``results.infer()``, or
+           ``fdfi.inference.infer(ueifs, n_folds=results.n_folds)``.
         """
         return self._ueifs("ueifs_Z")
 
-    def get_phi_X_cpi(self) -> np.ndarray:
-        """Return original-space CPI importance estimates for method='both'."""
-        return self._get("phi_X_cpi")
-
-    def get_phi_Z_cpi(self) -> np.ndarray:
-        """Return latent-space CPI importance estimates for method='both'."""
-        return self._get("phi_Z_cpi")
-
-    def get_se_X_cpi(self) -> np.ndarray:
-        """Return original-space CPI standard errors for method='both'."""
-        return self._get("se_X_cpi")
-
-    def get_se_Z_cpi(self) -> np.ndarray:
-        """Return latent-space CPI standard errors for method='both'."""
-        return self._get("se_Z_cpi")
-
-    def get_std_X_cpi(self) -> np.ndarray:
-        """Return original-space CPI per-sample standard deviations for method='both'."""
-        return self._get("std_X_cpi")
-
-    def get_std_Z_cpi(self) -> np.ndarray:
-        """Return latent-space CPI per-sample standard deviations for method='both'."""
-        return self._get("std_Z_cpi")
-
-    def get_ueifs_X_cpi(self) -> np.ndarray:
-        """Return original-space CPI pseudo outcomes, shape (n, d) for method='both'."""
-        return self._ueifs("ueifs_X_cpi")
-
-    def get_ueifs_Z_cpi(self) -> np.ndarray:
-        """Return latent-space CPI pseudo outcomes, shape (n, d) for method='both'."""
-        return self._ueifs("ueifs_Z_cpi")
-
     def get_phi_X_scpi(self) -> np.ndarray:
         """Return original-space SCPI importance estimates for method='both'."""
-        return self._get("phi_X_scpi")
+        return self._data["phi_X_scpi"]
 
     def get_phi_Z_scpi(self) -> np.ndarray:
         """Return latent-space SCPI importance estimates for method='both'."""
-        return self._get("phi_Z_scpi")
+        return self._data["phi_Z_scpi"]
 
     def get_se_X_scpi(self) -> np.ndarray:
         """Return original-space SCPI standard errors for method='both'."""
-        return self._get("se_X_scpi")
+        return self._data["se_X_scpi"]
 
     def get_se_Z_scpi(self) -> np.ndarray:
         """Return latent-space SCPI standard errors for method='both'."""
-        return self._get("se_Z_scpi")
+        return self._data["se_Z_scpi"]
 
     def get_std_X_scpi(self) -> np.ndarray:
         """Return original-space SCPI per-sample standard deviations for method='both'."""
-        return self._get("std_X_scpi")
+        return self._data["std_X_scpi"]
 
     def get_std_Z_scpi(self) -> np.ndarray:
         """Return latent-space SCPI per-sample standard deviations for method='both'."""
-        return self._get("std_Z_scpi")
+        return self._data["std_Z_scpi"]
 
     def get_ueifs_X_scpi(self) -> np.ndarray:
         """Return original-space SCPI pseudo outcomes, shape (n, d) for method='both'."""
@@ -285,44 +215,28 @@ class ExplanationResults(_ResultBase):
 
     @property
     def n_features(self) -> int:
-        key = "phi_X_cpi" if self.method == "both" else "phi_X"
-        return len(self._data[key])
+        return len(self._data["phi_X"])
 
     def _check_target(self, target: str) -> str:
         if target not in ("X", "Z"):
             raise ValueError("target must be 'X' or 'Z'")
         return target
 
-    def importance(self, target: str = "X", method: Optional[str] = None) -> np.ndarray:
-        """Return the importance vector in X-space (default) or Z-space;
-        ``method`` ('cpi' or 'scpi') is needed for ``method='both'``."""
-        return self._data[f"phi_{self._check_target(target)}{self._suffix(method)}"]
-
-    def top_features(
-        self, k: int = 5, target: str = "X", method: Optional[str] = None
-    ) -> List[int]:
-        """Indices of the ``k`` features with the largest estimated importance."""
-        phi = self.importance(target, method)
-        return [int(j) for j in np.argsort(-phi, kind="stable")[:k]]
-
-    def to_frame(
+    def summary_frame(
         self,
         target: str = "X",
         feature_names: Optional[Sequence[str]] = None,
         sort: bool = False,
-        method: Optional[str] = None,
     ):
         """
         Return importance estimates as a :class:`pandas.DataFrame` with
-        columns ``estimate``, ``se`` and ``std``, one row per feature;
-        ``method`` ('cpi' or 'scpi') is needed for ``method='both'``.
+        columns ``estimate``, ``se`` and ``std``, one row per feature.
         """
         pd = _require_pandas()
         t = self._check_target(target)
-        sfx = self._suffix(method)
-        phi = self._data[f"phi_{t}{sfx}"]
-        se = self._data[f"se_{t}{sfx}"]
-        std = self._data[f"std_{t}{sfx}"]
+        phi = self._data[f"phi_{t}"]
+        se = self._data[f"se_{t}"]
+        std = self._data[f"std_{t}"]
         if feature_names is None:
             feature_names = list(range(len(phi)))
         elif len(feature_names) != len(phi):
@@ -338,7 +252,7 @@ class ExplanationResults(_ResultBase):
     # ------------------------------------------------------------------
     # Inference
     # ------------------------------------------------------------------
-    def conf_int(
+    def infer(
         self,
         alpha: float = 0.05,
         target: str = "X",
@@ -353,7 +267,6 @@ class ExplanationResults(_ResultBase):
         margin_quantile: float = 0.95,
         alternative: str = "two-sided",
         verbose: bool = False,
-        method: Optional[str] = None,
     ) -> "ConfIntResults":
         """
         Compute confidence intervals and significance statistics for feature importance.
@@ -399,8 +312,8 @@ class ExplanationResults(_ResultBase):
             testing a practical null ``phi <= m`` makes it conservative there.
             A margin chosen from the estimates is exploratory: the intervals
             and p-values do not account for its selection, and under the gap
-            rule the unit whose estimate equals ``m`` has z-statistic 0
-            (``get_margin_units()``). Prespecify ``m`` for confirmatory use.
+            rule the unit whose estimate equals ``m`` has z-statistic 0.
+            Prespecify ``m`` for confirmatory use.
         margin_quantile : float, default=0.95
             Quantile for the 'mixture' margin method.
         alternative : str, default='two-sided'
@@ -413,66 +326,41 @@ class ExplanationResults(_ResultBase):
             for ``phi``; compare them with ``m``, not with 0.
         verbose : bool, default=False
             Whether to print debug information.
-        method : {'cpi', 'scpi'}, optional
-            Importance method to test. Required for the results of
-            FlowExplainer with ``method='both'``, which hold both; otherwise
-            the method of the results, which ``method`` may repeat.
 
         Returns
         -------
         ConfIntResults
-            Inference results with ``get_*()`` accessors,
-            ``to_frame()`` and ``significant()``. Fields include (arrays of
-            length *d* or *G*):
-
-            - ``'score'``: estimated feature importance (mean UEIF).
-            - ``'se'``: standard error of the mean UEIF (after variance floor).
-            - ``'zscore'``: signed z-statistic ``(score - margin) / se``.
-            - ``'ranking'``: integer rank by descending z-score (1 = most important).
-            - ``'ci_lower'``: lower confidence interval bound.
-            - ``'ci_upper'``: upper confidence interval bound.
-            - ``'reject_null'``: boolean array, True where null is rejected.
-            - ``'pvalue'``: p-value for the test described under ``alternative``.
-            - ``'margin'``: null hypothesis margin ``m`` used.
-            - ``'margin_method'``: rule that set it ('fixed', 'gap' or
-              'mixture').
-            - ``'margin_units'``: indices of the units whose estimate equals
-              ``m`` under the gap rule (empty otherwise).
-            - ``'alternative'``: alternative hypothesis string.
-
-            Additional fields available when applicable:
-
-            - ``'groups'``: list of group names (when ``groups`` is provided).
-            - ``'pvalue_adj'``: multiple-testing-adjusted p-values (when
-              ``multitest_method`` is provided).
+            Inference results, one value per feature or group, with
+            ``get_*()`` accessors, ``summary_frame()`` and ``significant()``. The
+            settings used are in ``settings``, and ``summary()`` gives a
+            formatted table.
 
         Examples
         --------
         >>> results = explainer(X_test, y=y_test)
-        >>> ci = results.conf_int(alpha=0.05, alternative="greater")
+        >>> ci = results.infer(alpha=0.05, alternative="greater")
         >>> ci.get_score(), ci.get_pvalue()
-        >>> results.conf_int(alpha=0.1)            # another level, same data
-        >>> results.conf_int(groups={"a": [0, 1], "b": [2]}, target="Z")
+        >>> results.infer(alpha=0.1)            # another level, same data
+        >>> results.infer(groups={"a": [0, 1], "b": [2]}, target="Z")
         """
         # Imported here: fdfi.inference imports this module.
         from .inference import group_scores, wald_inference
 
         target = self._check_target(target)
-        sfx = self._suffix(method)
         n = self.n or 0
         if n < 2:
-            raise ValueError("conf_int() needs at least two explained observations.")
+            raise ValueError("infer() needs at least two explained observations.")
         if groups is not None:
             # Group standard errors need the pseudo outcomes of each observation.
-            ueifs = self._ueifs(f"ueifs_{target}{sfx}")
+            ueifs = self._ueifs(f"ueifs_{target}")
             root_n = np.sqrt(ueifs.shape[0])
             if self.n_folds > 1:
                 root_n *= np.sqrt((self.n_folds - 1) / self.n_folds)
             names, phi_hat, se_raw = group_scores(ueifs, groups, threshold_null, root_n)
         else:
             names = None
-            phi_hat = self._data[f"phi_{target}{sfx}"]
-            se_raw = self._data[f"se_{target}{sfx}"]
+            phi_hat = self._data[f"phi_{target}"]
+            se_raw = self._data[f"se_{target}"]
 
         ci = wald_inference(
             phi_hat,
@@ -491,78 +379,30 @@ class ExplanationResults(_ResultBase):
             target=target,
             verbose=verbose,
         )
-        ci.method = method if self.method == "both" else self.method
+        ci.settings["explainer"] = self.explainer_name
+        ci.settings["method"] = "cpi" if self.method == "both" else self.method
         return ci
 
-    def summary(self, alpha: float = 0.05, **kwargs) -> "FeatureImportanceSummary":
+    def infer_scpi(self, *args: Any, **kwargs: Any) -> "ConfIntResults":
         """
-        Summarize the inference on these results.
+        Compute the inference of :meth:`infer` for SCPI.
 
-        Computes confidence intervals and tests with :meth:`conf_int` and
-        returns them in a :class:`FeatureImportanceSummary`, as the summary
-        classes of statsmodels do. ``print()`` shows the formatted table;
-        ``.settings`` holds the settings of the inference and
-        ``.conf_int_results`` its results, ``.tables`` holds both as pandas
-        data frames (``tables[0]`` and ``tables[1]``), and the table can be
-        exported with ``as_text()``, ``as_latex()``, ``as_html()`` and
-        ``as_csv()``.
-
-        Parameters
-        ----------
-        alpha : float, default=0.05
-            Significance level passed to :meth:`conf_int`.
-        **kwargs
-            All keyword arguments are forwarded to :meth:`conf_int`, e.g.
-            ``target``, ``groups``, ``threshold_null``, ``multitest_method``,
-            ``var_floor_method``, ``var_floor_c``, ``var_floor_quantile``,
-            ``margin``, ``margin_method``, ``margin_quantile``,
-            ``alternative``, ``verbose`` and ``method`` (required for
-            FlowExplainer with ``method='both'``).
-
-        Returns
-        -------
-        FeatureImportanceSummary
-            The settings and results of the inference, with a printed form.
-
-        Examples
-        --------
-        >>> results = explainer(X_test, y=y_test)
-        >>> s = results.summary(alpha=0.05, target="X")
-        >>> print(s)
-        >>> s.settings["margin"]          # the margin m of H0: phi <= m
-        >>> s.conf_int_results            # ConfIntResults behind the table
-        >>> s.tables[1]                   # results table as a DataFrame
-        >>> print(results.summary(groups=df_groups, multitest_method="bonferroni"))
+        Available for the results of FlowExplainer with ``method='both'``.
+        Takes the same arguments as :meth:`infer`.
         """
-        bound = inspect.signature(self.conf_int).bind(alpha=alpha, **kwargs)
-        bound.apply_defaults()
-        args = bound.arguments
-        ci = self.conf_int(**args)
-        null, rule = ci._null_hypothesis()
-        settings = {
-            "explainer": self.explainer_name,
-            "method": ci.method,
-            "target": args["target"],
-            "unit": "group" if ci.get_groups() is not None else "feature",
-            "n_units": len(ci.get_score()),
-            "alpha": args["alpha"],
-            "alternative": args["alternative"],
-            "multitest_method": args["multitest_method"],
-            "null_hypothesis": null,
-            "decision_rule": rule,
-            "margin": float(ci.get_margin()),
-            "margin_rule": ci.get_margin_method(),
-            "margin_method": args["margin_method"],
-            "margin_quantile": args["margin_quantile"],
-            "var_floor_method": args["var_floor_method"],
-            "var_floor_c": args["var_floor_c"],
-            "var_floor_quantile": args["var_floor_quantile"],
-            "threshold_null": (
-                args["threshold_null"] if ci.get_groups() is not None else None
-            ),
-            "n_significant": int(np.sum(ci.get_reject_null())),
-        }
-        return FeatureImportanceSummary(ci, settings)
+        if self.method != "both":
+            raise ValueError(
+                "infer_scpi() needs the results of FlowExplainer(method='both')"
+            )
+        fields = ("phi_X", "se_X", "phi_Z", "se_Z", "ueifs_X", "ueifs_Z")
+        scpi = ExplanationResults(
+            {field: self._data[f"{field}_scpi"] for field in fields},
+            explainer_name=self.explainer_name,
+            n=self.n,
+            n_folds=self.n_folds,
+            method="scpi",
+        )
+        return scpi.infer(*args, **kwargs)
 
     def __repr__(self) -> str:
         try:
@@ -577,31 +417,26 @@ class ExplanationResults(_ResultBase):
                 meta.append(method.upper())
             if getattr(self, "n", None) is not None:
                 meta.append(f"n = {self.n} samples")
-            # CPI is shown when the results hold both methods.
-            sfx = "_cpi" if method == "both" else ""
-            if f"phi_X{sfx}" in self._data:
+            if "phi_X" in self._data:
                 meta.append(f"d = {self.n_features} features")
             lines = [head + (f" ({', '.join(meta)})" if meta else "")]
             lines.append(self._repr_getters())
-            if f"phi_X{sfx}" in self._data and f"se_X{sfx}" in self._data:
+            if "phi_X" in self._data and "se_X" in self._data:
                 k = min(5, self.n_features)
-                label = ", CPI" if sfx else ""
+                label = ", CPI" if method == "both" else ""
                 lines.append(f"  Top {k} features (X-space{label}):")
-                phi, se = self._data[f"phi_X{sfx}"], self._data[f"se_X{sfx}"]
+                phi, se = self._data["phi_X"], self._data["se_X"]
                 for j in np.argsort(-phi, kind="stable")[:k]:
                     lines.append(
                         f"    feature {j}: {phi[j]:.4f} (se {se[j]:.4f})"
                     )
+            lines.append(
+                "  Use .summary_frame() for the full table; .infer() for inference."
+            )
             if method == "both":
                 lines.append(
-                    "  Use .to_frame(method=...) for the full table; "
-                    ".conf_int(method=...) or .summary(method=...) for "
-                    "inference, with method='cpi' or 'scpi'."
-                )
-            else:
-                lines.append(
-                    "  Use .to_frame() for the full table; .conf_int() or "
-                    ".summary() for inference."
+                    "  These are for CPI; for SCPI use the _scpi getters and "
+                    ".infer_scpi()."
                 )
             return "\n".join(lines)
         except Exception:
@@ -613,27 +448,30 @@ class ExplanationResults(_ResultBase):
 
 class ConfIntResults(_ResultBase):
     """
-    Inference results returned by :meth:`ExplanationResults.conf_int`.
+    Inference results returned by :meth:`ExplanationResults.infer`.
 
     Read each field through its ``get_*()`` method. ``get_ci()`` returns the
     ``(lower, upper)`` arrays. Arrays have one entry per feature, or per group
-    when ``groups`` was given. ``get_groups()``, ``get_pvalue_adj()`` and
-    ``get_multitest_method()`` return ``None`` when not applicable. Other
+    when ``groups`` was given, in the order of ``names``.
+    ``get_pvalue_adj()`` returns ``None`` without multiple testing. Other
     getters raise ``KeyError`` for unavailable fields. The arrays are copied
     when the object is created and are read-only.
+
+    The dictionary ``settings`` holds the settings with a single value:
+    ``explainer``, ``method`` ('cpi' or 'scpi'), ``target``, ``alpha``,
+    ``alternative``, ``multitest_method``, ``margin`` (the ``m`` of
+    ``H0: phi <= m``) and ``margin_method`` (the rule that set it: 'fixed',
+    'gap' or 'mixture'). ``summary()`` gives a formatted table.
     """
 
     def __init__(
         self,
         data: Dict[str, Any],
-        alpha: Optional[float] = None,
-        target: Optional[str] = None,
+        settings: Optional[Dict[str, Any]] = None,
     ):
         self._data = _frozen_copy(data)
-        self.alpha = alpha
-        self.target = target
-        #: Importance method tested ('cpi' or 'scpi'), when recorded.
-        self.method = None
+        #: Settings of the inference with a single value.
+        self.settings = dict(settings or {})
 
     def get_score(self) -> np.ndarray:
         """Return estimated importance per feature or group."""
@@ -675,30 +513,10 @@ class ConfIntResults(_ResultBase):
         """Return the boolean null-rejection decisions."""
         return self._data["reject_null"]
 
-    def get_groups(self) -> Optional[list]:
-        """Return group names, or None for feature-level inference."""
-        return self._data.get("groups")
-
-    def get_margin(self) -> float:
-        """Return the null-hypothesis margin."""
-        return self._data["margin"]
-
-    def get_margin_method(self) -> str:
-        """Return the rule that set the margin ('fixed', 'gap' or 'mixture')."""
-        return self._data["margin_method"]
-
-    def get_margin_units(self) -> np.ndarray:
-        """Return indices of the units whose estimate equals the margin.
-
-        Under the gap rule the margin is the estimate of one unit, whose
-        z-statistic is therefore 0; the array is empty for other rules.
-        """
-        return self._data["margin_units"]
-
     def _null_hypothesis(self) -> Tuple[str, str]:
         """Return the null hypothesis line and the decision rule line."""
-        margin = float(self.get_margin())
-        method = self.get_margin_method()
+        margin = self.settings["margin"]
+        method = self.settings["margin_method"]
         if method != "fixed":
             how = f"{method} rule, chosen from the estimates"
         elif self._data.get("margin_auto"):
@@ -706,31 +524,23 @@ class ConfIntResults(_ResultBase):
         else:
             how = "fixed"
         m_str = "0" if margin == 0 else f"{margin:.4f}"
-        h0 = "phi >= m" if self.get_alternative() == "less" else "phi <= m"
-        if self.get_multitest_method():
+        h0 = "phi >= m" if self.settings["alternative"] == "less" else "phi <= m"
+        if self.settings["multitest_method"]:
             rule = (
                 "A unit is significant when its adjusted p-value is below "
-                f"{self.alpha}."
+                f"{self.settings['alpha']}."
             )
-        elif self.get_alternative() == "less":
+        elif self.settings["alternative"] == "less":
             rule = "A unit is significant when its upper bound is below m."
         else:
             rule = "A unit is significant when its lower bound exceeds m."
         return f"H0: {h0}, m = {m_str} ({how})", rule
 
-    def get_alternative(self) -> str:
-        """Return the alternative hypothesis."""
-        return self._data["alternative"]
-
-    def get_multitest_method(self) -> Optional[str]:
-        """Return the multiple-testing method, or None if not requested."""
-        return self._data.get("multitest_method")
-
     @property
     def names(self) -> list:
         """Feature indices, or group names for group-level results."""
-        if self.get_groups() is not None:
-            return list(self.get_groups())
+        if self._data.get("groups") is not None:
+            return list(self._data["groups"])
         return list(range(len(self.get_score())))
 
     def significant(self) -> list:
@@ -738,22 +548,22 @@ class ConfIntResults(_ResultBase):
         names = self.names
         return [names[i] for i in np.flatnonzero(np.asarray(self.get_reject_null()))]
 
-    def to_frame(self, feature_names: Optional[Sequence[str]] = None):
+    def summary_frame(self, feature_names: Optional[Sequence[str]] = None):
         """Return the inference table as a :class:`pandas.DataFrame`.
 
-        The ``margin`` column repeats the margin ``m`` that every p-value
-        and ``reject_null`` decision is tested against.
+        The margin ``m`` that every unit is tested against is in
+        ``settings["margin"]``.
         """
         pd = _require_pandas()
         names = self.names if feature_names is None else list(feature_names)
         if len(names) != len(self.get_score()):
             raise ValueError("feature_names must have one entry per unit")
+        lower, upper = self.get_ci()
         cols = {
             "estimate": self.get_score(),
             "se": self.get_se(),
-            "ci_lower": self.get_ci_lower(),
-            "ci_upper": self.get_ci_upper(),
-            "margin": np.full(len(self.get_score()), float(self.get_margin())),
+            "ci_lower": lower,
+            "ci_upper": upper,
             "zscore": self.get_zscore(),
             "pvalue": self.get_pvalue(),
         }
@@ -761,34 +571,42 @@ class ConfIntResults(_ResultBase):
             cols["pvalue_adj"] = self.get_pvalue_adj()
         cols["reject_null"] = self.get_reject_null()
         cols["ranking"] = self.get_ranking()
-        label = "group" if self.get_groups() is not None else "feature"
+        label = "group" if self._data.get("groups") is not None else "feature"
         return pd.DataFrame(cols, index=pd.Index(names, name=label))
+
+    def summary(self) -> "FeatureImportanceSummary":
+        """Return these results as a formatted table.
+
+        Nothing is computed again. ``print()`` shows the table, and
+        ``as_text()``, ``as_latex()`` and ``as_html()`` export it.
+        """
+        return FeatureImportanceSummary(self)
 
     def __repr__(self) -> str:
         try:
             n_units = len(self.get_score())
-            unit = "groups" if self.get_groups() is not None else "features"
+            unit = "groups" if self._data.get("groups") is not None else "features"
             n_sig = int(np.sum(np.asarray(self.get_reject_null())))
             meta = []
-            if getattr(self, "method", None):
-                meta.append(self.method.upper())
-            if self.target is not None:
-                meta.append(f"target {self.target}")
-            if self.alpha is not None:
-                meta.append(f"alpha = {self.alpha}")
-            meta.append(str(self.get_alternative()))
-            lines = [f"ConfIntResults ({', '.join(m for m in meta if m)})"]
+            settings = self.settings
+            if settings["method"]:
+                meta.append(settings["method"].upper())
+            if settings["target"] is not None:
+                meta.append(f"target {settings['target']}")
+            meta.append(f"alpha = {settings['alpha']}")
+            meta.append(settings["alternative"])
+            lines = [f"ConfIntResults ({', '.join(meta)})"]
             lines.append(self._repr_getters())
             lines.append(f"  Units: {n_units} {unit} | significant: {n_sig}")
             null, rule = self._null_hypothesis()
             lines.append(
                 f"  {null} | multiple testing: "
-                f"{self.get_multitest_method() or 'none'}"
+                f"{settings['multitest_method'] or 'none'}"
             )
             lines.append(f"  {rule}")
             lines.append(
-                "  Use .to_frame() for the full table, .significant() for the "
-                "significant units, or results.summary() for a formatted report."
+                "  Use .summary_frame() for the full table, .significant() for the "
+                "significant units, or .summary() for a formatted report."
             )
             return "\n".join(lines)
         except Exception:
@@ -814,44 +632,18 @@ def _html_escape(text: str) -> str:
 
 class FeatureImportanceSummary:
     """
-    Summary of feature importance inference returned by
-    :meth:`ExplanationResults.summary`.
+    Formatted table of inference results, returned by
+    :meth:`ConfIntResults.summary`.
 
-    The object follows the summary classes of statsmodels. ``print(s)`` shows
-    the formatted table, ``tables`` holds the settings (``tables[0]``) and
-    the results table (``tables[1]``) as pandas data frames, ``extra_txt``
-    holds the notes printed below the table, and ``as_text()``,
-    ``as_latex()``, ``as_html()`` and ``as_csv()`` export it.
-
-    The statistical inference behind the table is also available without
-    pandas: ``settings`` is a dictionary of its settings (the explainer,
-    target, significance level, alternative, multiple-testing method, null
-    hypothesis ``H0: phi <= m`` and decision rule, margin ``m`` and the rule
-    that chose it, variance floor, ``threshold_null`` and the number of
-    significant units), and ``conf_int_results`` is the
-    :class:`ConfIntResults` that holds the estimates, standard errors,
-    intervals, z-statistics, p-values and decisions.
-
-    Attributes
-    ----------
-    settings : dict
-        Settings of the inference, with the values used; for example
-        ``settings["margin"]`` is the margin ``m``.
-    conf_int_results : ConfIntResults
-        Results of :meth:`ExplanationResults.conf_int` with the same arguments.
-    tables : list of pandas.DataFrame
-        ``tables[0]`` the settings and ``tables[1]`` the results table.
-    extra_txt : list of str
-        Null hypothesis, decision rule and notes printed below the table.
+    It only displays the results: ``print(s)`` shows the table, and
+    ``as_text()``, ``as_latex()`` and ``as_html()`` export it. Read the values
+    from the :class:`ConfIntResults`.
 
     Examples
     --------
-    >>> s = results.summary(alternative="greater")
-    >>> print(s)
-    >>> s.settings["margin"]
-    >>> s.conf_int_results.get_pvalue()
-    >>> s.tables[1].loc[0, "pvalue"]
-    >>> s.as_latex()
+    >>> ci = results.infer(alternative="greater")
+    >>> print(ci.summary())
+    >>> ci.summary().as_latex()
     """
 
     #: Signs printed next to p-values, as in R and statsmodels.
@@ -859,27 +651,24 @@ class FeatureImportanceSummary:
 
     def __init__(
         self,
-        conf_int_results: ConfIntResults,
-        settings: Dict[str, Any],
+        ci: ConfIntResults,
         title: str = "Feature Importance Results",
     ):
-        self.conf_int_results = conf_int_results
-        self.settings = dict(settings)
+        self._ci = ci
         self.title = title
-        null, rule = conf_int_results._null_hypothesis()
-        self.extra_txt = [null, rule]
-        if len(conf_int_results.get_margin_units()):
-            self.extra_txt.append("(m) The estimate of this unit is m, so its z is 0.")
+        self._notes = list(ci._null_hypothesis())
+        if len(ci._data["margin_units"]):
+            self._notes.append("(m) The estimate of this unit is m, so its z is 0.")
 
     # ------------------------------------------------------------------
     # Table contents
     # ------------------------------------------------------------------
     def _pvalues(self) -> np.ndarray:
-        ci = self.conf_int_results
-        return ci.get_pvalue_adj() if ci.get_multitest_method() else ci.get_pvalue()
+        ci = self._ci
+        return ci.get_pvalue_adj() if ci.settings["multitest_method"] else ci.get_pvalue()
 
     def _pvalue_label(self) -> Tuple[str, str]:
-        if self.conf_int_results.get_multitest_method():
+        if self._ci.settings["multitest_method"]:
             return "pvalue_adj", "Adj P-val"
         return "pvalue", "P-value"
 
@@ -889,63 +678,48 @@ class FeatureImportanceSummary:
             for p in self._pvalues()
         ]
 
-    def _unit_names(self, mark: bool = True) -> List[str]:
-        ci = self.conf_int_results
-        marked = set(np.asarray(ci.get_margin_units()).tolist()) if mark else set()
+    def _unit_names(self) -> List[str]:
+        ci = self._ci
+        marked = set(np.asarray(ci._data["margin_units"]).tolist())
         return [
             f"{name} (m)" if i in marked else str(name)
             for i, name in enumerate(ci.names)
         ]
 
     def _unit_label(self) -> str:
-        return "Group" if self.conf_int_results.get_groups() is not None else "Feature"
+        return "Group" if self._ci._data.get("groups") is not None else "Feature"
 
     def _columns(self) -> List[Tuple[str, str, np.ndarray]]:
         """(key, printed label, values) of the numeric columns."""
-        ci = self.conf_int_results
+        ci = self._ci
+        lower, upper = ci.get_ci()
         key, label = self._pvalue_label()
         return [
             ("estimate", "Estimate", ci.get_score()),
             ("se", "Std Err", ci.get_se()),
-            ("ci_lower", "CI Lower", ci.get_ci_lower()),
-            ("ci_upper", "CI Upper", ci.get_ci_upper()),
+            ("ci_lower", "CI Lower", lower),
+            ("ci_upper", "CI Upper", upper),
             ("zscore", "z", ci.get_zscore()),
             (key, label, self._pvalues()),
         ]
 
     def _settings_lines(self) -> List[str]:
-        s = self.settings
-        method = s.get("explainer", "")
-        if s.get("method"):
-            method += f" ({s['method'].upper()})"
-        lines = [
-            f"Method: {method}",
-            f"Number of units: {s['n_units']}",
+        s = self._ci.settings
+        lines = []
+        if s["explainer"]:  # None for contributions from outside an explainer
+            method = f" ({s['method'].upper()})" if s["method"] else ""
+            lines.append(f"Method: {s['explainer']}{method}")
+        lines += [
+            f"Number of units: {len(self._ci.names)}",
             f"Significance level: {s['alpha']}",
             f"Alternative: {s['alternative']}",
         ]
-        if s.get("multitest_method"):
+        if s["multitest_method"]:
             lines.append(f"Multiple testing: {s['multitest_method']}")
         return lines
 
-    @property
-    def tables(self) -> list:
-        """``[settings, results]`` as pandas data frames, as in
-        ``statsmodels`` ``summary2()``. Requires pandas."""
-        pd = _require_pandas()
-        settings = pd.DataFrame(
-            {"value": list(self.settings.values())},
-            index=pd.Index(list(self.settings), name="setting"),
-            dtype=object,
-        )
-        cols = {key: values for key, _, values in self._columns()}
-        cols["reject_null"] = self.conf_int_results.get_reject_null()
-        cols["signif"] = self._stars()
-        results = pd.DataFrame(
-            cols,
-            index=pd.Index(self.conf_int_results.names, name=self._unit_label().lower()),
-        )
-        return [settings, results]
+    def _significant_line(self) -> str:
+        return f"Significant units: {len(self._ci.significant())} / {len(self._ci.names)}"
 
     # ------------------------------------------------------------------
     # Export
@@ -968,18 +742,15 @@ class FeatureImportanceSummary:
 
         lines = ["=" * width, self.title, "=" * width]
         lines += self._settings_lines()
-        lines += self.extra_txt[:2]
+        lines += self._notes[:2]
         lines += ["-" * width, header, "-" * width]
         stars = self._stars()
         for i, name in enumerate(names):
             row = " ".join(cell(key, values[i]) for key, _, values in cols)
             lines.append(f"{name:<{w}} {row} {stars[i]:>4}")
         lines.append("=" * width)
-        lines.append(
-            f"Significant units: {self.settings['n_significant']} / "
-            f"{self.settings['n_units']}"
-        )
-        lines += self.extra_txt[2:]
+        lines.append(self._significant_line())
+        lines += self._notes[2:]
         lines += ["---", self.SIGNIF_CODES, "=" * width]
         return "\n".join(lines)
 
@@ -1012,8 +783,7 @@ class FeatureImportanceSummary:
             lines.append(" & ".join(row + [stars[i]]) + r" \\")
         lines.append(r"\bottomrule")
         lines.append(r"\end{tabular}")
-        notes = [f"Significant units: {self.settings['n_significant']} / "
-                 f"{self.settings['n_units']}."] + self.extra_txt
+        notes = [self._significant_line() + "."] + self._notes
         lines.append(r"\par\smallskip{\footnotesize "
                      + r" \\ ".join(_latex_escape(t) for t in notes) + "}")
         lines.append(r"\end{table}")
@@ -1044,24 +814,9 @@ class FeatureImportanceSummary:
                 + f"<td>{stars[i]}</td></tr>"
             )
         out.append("</table>")
-        notes = [f"Significant units: {self.settings['n_significant']} / "
-                 f"{self.settings['n_units']}"] + self.extra_txt + [self.SIGNIF_CODES]
+        notes = [self._significant_line()] + self._notes + [self.SIGNIF_CODES]
         out += [f"<p>{_html_escape(t)}</p>" for t in notes]
         return "\n".join(out)
-
-    def as_csv(self) -> str:
-        """Return the results table as comma-separated text."""
-        cols = self._columns()
-        lines = [",".join([self._unit_label().lower()] + [k for k, _, _ in cols]
-                          + ["reject_null"])]
-        reject = self.conf_int_results.get_reject_null()
-        for i, name in enumerate(self.conf_int_results.names):
-            name = str(name)
-            if any(c in name for c in ',"\n'):
-                name = '"' + name.replace('"', '""') + '"'
-            lines.append(",".join([name] + [repr(float(v[i])) for _, _, v in cols]
-                                  + [str(bool(reject[i]))]))
-        return "\n".join(lines)
 
     # ------------------------------------------------------------------
     # Printing

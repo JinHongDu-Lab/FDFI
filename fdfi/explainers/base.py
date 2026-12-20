@@ -3,7 +3,7 @@ Base Explainer class for DFI.
 
 Provides the interface for computing feature importance using disentangled
 methods, plus shared diagnostics logic used by all Explainer subclasses.
-Inference (``conf_int()``, ``summary()``) is a method of the
+Inference (``infer()``) is a method of the
 :class:`~fdfi.results.ExplanationResults` returned by each call.
 """
 
@@ -21,8 +21,8 @@ class Explainer:
     This class provides the interface for computing feature importance
     using disentangled methods, similar to SHAP explainers. Calling an
     explainer returns an :class:`~fdfi.results.ExplanationResults`, whose
-    ``conf_int()`` and ``summary()`` methods give confidence intervals and
-    a formatted summary for that call.
+    ``infer()`` method gives confidence intervals and tests for that call,
+    and ``infer().summary()`` a formatted table of them.
     
     Parameters
     ----------
@@ -236,7 +236,7 @@ class Explainer:
         else:
             lines.append(
                 f"  Status: importance computed on {getattr(self, '_last_n', None)} "
-                "samples; call .conf_int() or .summary() on the returned results"
+                "samples; call .infer() on the returned results"
             )
         return lines
 

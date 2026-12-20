@@ -29,7 +29,7 @@ from fdfi.results import ConfIntResults
 
 
 def _ci(score, ci_lower, ci_upper, alternative="two-sided", **fields):
-    """ConfIntResults with the fields conf_int() always returns."""
+    """ConfIntResults with the fields infer() always returns."""
     score = np.asarray(score)
     data = {
         "score": score,
@@ -38,12 +38,10 @@ def _ci(score, ci_lower, ci_upper, alternative="two-sided", **fields):
         "ci_upper": ci_upper,
         "reject_null": np.zeros(len(score), dtype=bool),
         "ranking": np.argsort(np.argsort(-score, kind="stable")) + 1,
-        "alternative": alternative,
-        "margin": 0.0,
-        "margin_method": "fixed",
     }
     data.update(fields)
-    return ConfIntResults(data)
+    settings = {"alternative": alternative, "margin": 0.0, "margin_method": "fixed"}
+    return ConfIntResults(data, settings)
 
 
 @pytest.fixture

@@ -145,7 +145,7 @@ dfi_time = time.time() - start_time
 
 print(f"EOT FDFI completed in {dfi_time:.2f} seconds")
 print(f"DFI scores shape: {eot_results.get_phi_X().shape}")
-print(eot_results.to_frame().head())
+print(eot_results.summary_frame().head())
 
 print("sum phi_X, sum phi_Z:", np.sum(eot_results.get_phi_X()), np.sum(eot_results.get_phi_Z()))
 
@@ -161,24 +161,24 @@ pd.DataFrame({
 }).to_csv(OUT_DIR / "case1_feature_scores.csv", index=False)
 
 # Feature-level inference
-ci_X = eot_results.conf_int(target="X")
-ci_Z = eot_results.conf_int(target="Z")
+ci_X = eot_results.infer(target="X")
+ci_Z = eot_results.infer(target="Z")
 
 print("=== X-space feature summary ===")
-print(eot_results.summary(target="X"))
+print(ci_X.summary())
 
 print("\n=== Z-space feature summary ===")
-print(eot_results.summary(target="Z"))
+print(ci_Z.summary())
 
 # Group-level inference
-group_ci = eot_results.conf_int(
+group_ci = eot_results.infer(
     target="X",
     groups=df_groups,
     threshold_null=True,
     multitest_method="bonferroni",
 )
 res_df = (
-    group_ci.to_frame()
+    group_ci.summary_frame()
     .reset_index()
     .rename(columns={"estimate": "importance", "pvalue": "p_value",
                      "pvalue_adj": "p_value_adj"})
@@ -186,19 +186,14 @@ res_df = (
 res_df.to_csv(OUT_DIR / "case1_group_results_X.csv", index=False)
 
 print("=== X-space group summary ===")
-print(eot_results.summary(
-    target="X",
-    groups=df_groups,
-    threshold_null=True,
-    multitest_method="bonferroni",
-))
+print(group_ci.summary())
 print("\n=== Z-space group summary ===")
-print(eot_results.summary(
+print(eot_results.infer(
     target="Z",
     groups=df_groups,
     threshold_null=True,
     multitest_method="bonferroni",
-))
+).summary())
 
 # Group labels
 group_mapping = pd.DataFrame({
@@ -484,7 +479,7 @@ print(f"results.get_se_X().shape: {results.get_se_X().shape}")
 print(f"results.get_ueifs_X().shape: {results.get_ueifs_X().shape}")
 
 # Feature-level inference (Section 5.5)
-ci = results.conf_int(
+ci = results.infer(
     alternative='greater',
     multitest_method='fdr_bh',
 )
@@ -493,13 +488,13 @@ print('\n' + '=' * 80)
 print('Feature Importance Results (Section 5.5)')
 print('=' * 80)
 print(
-    ci.to_frame(feature_names=feature_names)[
+    ci.summary_frame(feature_names=feature_names)[
         ['estimate', 'se', 'ci_lower', 'pvalue_adj', 'reject_null']
     ].round(4).to_string()
 )
 
 importance_df = (
-    ci.to_frame(feature_names=feature_names)
+    ci.summary_frame(feature_names=feature_names)
     .reset_index()
     .rename(columns={'estimate': 'phi', 'reject_null': 'reject_fdr'})
     [['feature', 'phi', 'se', 'reject_fdr', 'pvalue_adj', 'ranking']]
@@ -566,14 +561,14 @@ clinical_groups = {
     ],
 }
 
-clinical_group_ci = results.conf_int(
+clinical_group_ci = results.infer(
     alternative='greater',
     groups=clinical_groups,
     multitest_method='fdr_bh',
 )
 
 group_ci_df = (
-    clinical_group_ci.to_frame()
+    clinical_group_ci.summary_frame()
     .reset_index()
     .rename(columns={'estimate': 'score', 'reject_null': 'reject_fdr'})
     [['group', 'score', 'se', 'ci_lower', 'pvalue', 'pvalue_adj', 'reject_fdr']]

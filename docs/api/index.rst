@@ -24,7 +24,7 @@ FDFI provides the following main modules:
    inference (``Crossfitting``).
 
 **Inference** (:mod:`fdfi.inference`)
-   Wald intervals and tests used by ``results.conf_int()``, and ``conf_int`` for
+   Wald intervals and tests used by ``results.infer()``, and ``infer`` for
    per-observation contributions computed outside an explainer.
 
 **Plotting** (:mod:`fdfi.plots`)

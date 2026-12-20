@@ -34,16 +34,11 @@ class TestExplanationResults:
         _, results = fitted_ot
         assert results.n == 50
         assert results.n_features == 5
-        np.testing.assert_array_equal(results.importance("Z"), results.get_phi_Z())
-        top = results.top_features(2)
-        assert set(top) == {0, 1}
-        with pytest.raises(ValueError):
-            results.importance("W")
 
-    def test_to_frame(self, fitted_ot):
+    def test_summary_frame(self, fitted_ot):
         pytest.importorskip("pandas")
         _, results = fitted_ot
-        df = results.to_frame(feature_names=list("abcde"), sort=True)
+        df = results.summary_frame(feature_names=list("abcde"), sort=True)
         assert list(df.columns) == ["estimate", "se", "std"]
         assert df.shape == (5, 3)
         assert df.index[0] == "b"
@@ -78,7 +73,7 @@ class TestExplanationResults:
 class TestConfIntResults:
     def test_plain_class_and_getters(self, fitted_ot):
         _, results = fitted_ot
-        ci = results.conf_int(alpha=0.05)
+        ci = results.infer(alpha=0.05)
         assert isinstance(ci, ConfIntResults)
         assert not isinstance(ci, dict)
         with pytest.raises(TypeError):
@@ -89,59 +84,60 @@ class TestConfIntResults:
     def test_getters_match_inference_table(self, fitted_ot):
         pytest.importorskip("pandas")
         _, results = fitted_ot
-        ci = results.conf_int(multitest_method="bonferroni")
-        frame = ci.to_frame()
-        for field in ("score", "se", "ci_lower", "ci_upper", "zscore",
-                      "pvalue", "pvalue_adj", "reject_null", "ranking"):
+        ci = results.infer(multitest_method="bonferroni")
+        frame = ci.summary_frame()
+        for field in ("score", "se", "zscore", "pvalue", "pvalue_adj",
+                      "reject_null", "ranking"):
             column = "estimate" if field == "score" else field
             np.testing.assert_array_equal(getattr(ci, f"get_{field}")(), frame[column])
         lower, upper = ci.get_ci()
         assert lower is ci.get_ci_lower()
         assert upper is ci.get_ci_upper()
-        assert ci.get_multitest_method() == "bonferroni"
-        assert ci.get_alternative() == "two-sided"
-        assert isinstance(ci.get_margin(), float)
-        # Five features: the automatic rule fixes the margin at 0.
-        assert ci.get_margin_method() == "fixed"
-        np.testing.assert_array_equal(frame["margin"], ci.get_margin())
+        np.testing.assert_array_equal(lower, frame["ci_lower"])
+        np.testing.assert_array_equal(upper, frame["ci_upper"])
 
-    def test_optional_fields(self, fitted_ot):
+    def test_settings(self, fitted_ot):
         _, results = fitted_ot
-        ci = results.conf_int()
-        assert ci.get_groups() is None
+        ci = results.infer()
         assert ci.get_pvalue_adj() is None
-        assert ci.get_multitest_method() is None
+        # Five features: the automatic rule fixes the margin at 0.
+        assert ci.settings == {
+            "explainer": "OTExplainer", "method": "cpi", "target": "X",
+            "alpha": 0.05, "alternative": "two-sided", "multitest_method": None,
+            "margin": 0.0, "margin_method": "fixed",
+        }
+        kwargs = dict(alpha=0.1, target="Z", alternative="greater",
+                      multitest_method="holm", margin=0.01, margin_method="fixed")
+        ci = results.infer(**kwargs)
+        for key, value in kwargs.items():
+            assert ci.settings[key] == value
 
     def test_significant_and_frame(self, fitted_ot):
         _, results = fitted_ot
-        ci = results.conf_int(alpha=0.05)
+        ci = results.infer(alpha=0.05)
         expected = list(np.flatnonzero(ci.get_reject_null()))
         assert ci.significant() == expected
         pytest.importorskip("pandas")
-        df = ci.to_frame()
+        df = ci.summary_frame()
         assert df.shape[0] == 5
         assert "ci_lower" in df.columns and "pvalue" in df.columns
 
     def test_groups_and_multitest(self, fitted_ot):
         _, results = fitted_ot
-        ci = results.conf_int(groups={"signal": [0, 1], "noise": [2, 3, 4]},
+        ci = results.infer(groups={"signal": [0, 1], "noise": [2, 3, 4]},
                               multitest_method="bonferroni")
         assert ci.names == ["signal", "noise"]
         assert "bonferroni" in repr(ci)
-        assert "get_groups()" in repr(ci)
         assert "get_pvalue_adj()" in repr(ci)
-        assert "get_multitest_method()" in repr(ci)
 
     def test_repr(self, fitted_ot):
         _, results = fitted_ot
-        ci = results.conf_int(alpha=0.05)
+        ci = results.infer(alpha=0.05)
         text = repr(ci)
         assert text.startswith("ConfIntResults")
-        for field in ("score", "se", "ci", "ci_lower", "ci_upper", "pvalue",
-                      "zscore", "ranking", "reject_null", "margin",
-                      "margin_method", "alternative"):
+        for field in ("score", "se", "ci", "pvalue", "zscore", "ranking",
+                      "reject_null"):
             assert f"get_{field}()" in text
-        assert "get_groups()" not in text
         assert "get_pvalue_adj()" not in text
         assert str(ci) == repr(ci)
 
@@ -180,32 +176,31 @@ class TestInferenceOnResults:
         X = rng.standard_normal((150, 5))
         explainer = OTExplainer(_model, data=X, nsamples=10, random_state=0)
         r1 = explainer(X[:80])
-        before = r1.conf_int(alpha=0.1, alternative="greater")
-        groups_before = r1.conf_int(groups={"signal": [0, 1], "noise": [2, 3, 4]})
-        summary_before = r1.summary().as_text()
+        before = r1.infer(alpha=0.1, alternative="greater")
+        groups_before = r1.infer(groups={"signal": [0, 1], "noise": [2, 3, 4]})
+        summary_before = r1.infer().summary().as_text()
         r2 = explainer(2 * X[80:])
-        after = r1.conf_int(alpha=0.1, alternative="greater")
-        for field in ("score", "se", "ci_lower", "pvalue", "reject_null"):
+        after = r1.infer(alpha=0.1, alternative="greater")
+        for field in ("score", "se", "ci", "pvalue", "reject_null"):
             np.testing.assert_array_equal(getattr(after, f"get_{field}")(),
                                           getattr(before, f"get_{field}")())
         np.testing.assert_array_equal(
-            r1.conf_int(groups={"signal": [0, 1], "noise": [2, 3, 4]}).get_score(),
+            r1.infer(groups={"signal": [0, 1], "noise": [2, 3, 4]}).get_score(),
             groups_before.get_score(),
         )
-        assert r1.summary().as_text() == summary_before
-        assert not np.array_equal(r2.conf_int().get_score(), after.get_score())
+        assert r1.infer().summary().as_text() == summary_before
+        assert not np.array_equal(r2.infer().get_score(), after.get_score())
 
     def test_settings_can_change_between_calls(self, fitted_ot):
         _, results = fitted_ot
-        ci_05 = results.conf_int(alpha=0.05)
-        ci_01 = results.conf_int(alpha=0.01)
+        ci_05 = results.infer(alpha=0.05)
+        ci_01 = results.infer(alpha=0.01)
         np.testing.assert_array_equal(ci_05.get_score(), ci_01.get_score())
         assert np.all(ci_01.get_ci_lower() < ci_05.get_ci_lower())
-        assert ci_05.alpha == 0.05 and ci_01.alpha == 0.01
-        z = results.conf_int(target="Z", margin_method="fixed", margin=0.1)
+        assert ci_05.settings["alpha"] == 0.05 and ci_01.settings["alpha"] == 0.01
+        z = results.infer(target="Z", margin_method="fixed", margin=0.1)
         np.testing.assert_array_equal(z.get_score(), results.get_phi_Z())
-        assert z.get_margin() == 0.1
-        assert results.summary(alpha=0.01).settings["alpha"] == 0.01
+        assert z.settings["margin"] == 0.1
 
     def test_results_hold_pseudo_outcomes(self, fitted_ot):
         explainer, results = fitted_ot
@@ -216,47 +211,42 @@ class TestInferenceOnResults:
         np.testing.assert_allclose(results.get_ueifs_Z().mean(axis=0),
                                    results.get_phi_Z())
         assert "get_ueifs_X()" in repr(results)
-        assert ".conf_int() or .summary() for inference" in repr(results)
+        assert ".infer() for inference" in repr(results)
 
     def test_method_of_single_method_results(self, fitted_ot):
         _, results = fitted_ot
-        assert results.method == "cpi"
-        np.testing.assert_array_equal(results.conf_int(method="cpi").get_score(),
-                                      results.conf_int().get_score())
-        with pytest.raises(ValueError, match="hold CPI only, not SCPI"):
-            results.conf_int(method="scpi")
-        with pytest.raises(ValueError, match="method must be 'cpi' or 'scpi'"):
-            results.conf_int(method="loco")
         rng = np.random.default_rng(3)
         scpi = OTExplainer(_model, data=rng.standard_normal((60, 5)),
                            method="scpi", nsamples=5)
-        r = scpi(rng.standard_normal((30, 5)))
-        assert r.method == "scpi" and r.conf_int().method == "scpi"
-        with pytest.raises(ValueError, match="hold SCPI only, not CPI"):
-            r.conf_int(method="cpi")
+        for r, method in ((results, "cpi"),
+                          (scpi(rng.standard_normal((30, 5))), "scpi")):
+            assert r.method == method
+            assert r.infer().settings["method"] == method
+            with pytest.raises(ValueError, match="method='both'"):
+                r.infer_scpi()
 
     def test_explainer_keeps_no_inference_or_results(self, fitted_ot):
         explainer, _ = fitted_ot
-        for name in ("conf_int", "summary", "group_importance", "ueifs_X",
+        for name in ("conf_int", "infer", "summary", "group_importance", "ueifs_X",
                      "ueifs_Z", "_last_results"):
             assert not hasattr(explainer, name)
 
 
 class TestSummaryOutput:
-    """summary() returns a FeatureImportanceSummary, as statsmodels does."""
+    """ci.summary() displays the inference results, as statsmodels does."""
 
     def test_summary_returns_object_and_prints_nothing(self, fitted_ot, capsys):
         from fdfi import FeatureImportanceSummary
 
         _, results = fitted_ot
-        s = results.summary(alpha=0.05)
+        s = results.infer(alpha=0.05).summary()
         assert s is not None
         assert isinstance(s, FeatureImportanceSummary)
         assert capsys.readouterr().out == ""
 
     def test_print_shows_table_once(self, fitted_ot, capsys):
         _, results = fitted_ot
-        s = results.summary(alpha=0.05)
+        s = results.infer(alpha=0.05).summary()
         print(s)
         printed = capsys.readouterr().out
         assert printed.count("Feature Importance Results") == 1
@@ -265,82 +255,46 @@ class TestSummaryOutput:
         assert text.startswith("<class 'fdfi.results.FeatureImportanceSummary'>")
         assert s.as_text() in text
 
-    def test_settings_match_conf_int(self, fitted_ot):
+    def test_table_shows_the_results(self, fitted_ot):
         _, results = fitted_ot
-        kwargs = dict(alpha=0.1, alternative="greater", margin_method="fixed",
-                      margin=0.01, var_floor_method="fixed", var_floor_c=0.2,
-                      multitest_method="holm")
-        s = results.summary(**kwargs)
-        ci = results.conf_int(**kwargs)
-        for key, expected in kwargs.items():
-            assert s.settings[key] == expected
-        assert s.settings["margin_rule"] == "fixed"
-        assert s.settings["explainer"] == "OTExplainer"
-        assert s.settings["method"] == "cpi"
-        assert "Method: OTExplainer (CPI)" in s.as_text()
-        assert s.settings["n_units"] == len(ci.get_score())
-        assert s.settings["n_significant"] == int(ci.get_reject_null().sum())
-        assert s.settings["threshold_null"] is None
-        assert s.settings["null_hypothesis"] == s.extra_txt[0]
-        assert isinstance(s.conf_int_results, type(ci))
-        for getter in ("get_score", "get_se", "get_ci_lower", "get_pvalue_adj"):
-            np.testing.assert_array_equal(
-                getattr(s.conf_int_results, getter)(), getattr(ci, getter)()
-            )
-        settings, table = s.tables
-        assert dict(settings["value"]) == s.settings
-        np.testing.assert_array_equal(table["pvalue_adj"].to_numpy(), ci.get_pvalue_adj())
+        ci = results.infer(alpha=0.1, alternative="greater",
+                              multitest_method="holm")
+        text = ci.summary().as_text()
+        for line in ("Method: OTExplainer (CPI)", "Number of units: 5",
+                     "Significance level: 0.1", "Alternative: greater",
+                     "Multiple testing: holm", "H0: phi <= m, m = 0",
+                     f"Significant units: {len(ci.significant())} / 5"):
+            assert line in text
+        for values in (ci.get_score(), ci.get_se(), ci.get_ci_lower(),
+                       ci.get_pvalue_adj()):
+            for value in values:
+                assert f"{value:.4f}" in text
 
-    def test_tables_hold_settings_and_results(self, fitted_ot):
-        _, results = fitted_ot
-        s = results.summary(multitest_method="fdr_bh")
-        settings, table = s.tables
-        ci = results.conf_int(multitest_method="fdr_bh")
-        assert settings.loc["multitest_method", "value"] == "fdr_bh"
-        assert settings.loc["margin", "value"] == ci.get_margin()
-        assert s.extra_txt[0].startswith("H0: phi <= m")
-        assert list(table.columns) == [
-            "estimate", "se", "ci_lower", "ci_upper", "zscore", "pvalue_adj",
-            "reject_null", "signif",
-        ]
-        np.testing.assert_array_equal(table["estimate"].to_numpy(), ci.get_score())
-        np.testing.assert_array_equal(table["pvalue_adj"].to_numpy(), ci.get_pvalue_adj())
-        assert table.index.name == "feature"
+    def test_summary_of_contributions_from_outside_an_explainer(self, fitted_ot):
+        from fdfi.inference import infer
 
-    def test_group_summary(self, fitted_ot):
         _, results = fitted_ot
-        groups = {"a_b": [0, 1], "c": [2]}
-        s = results.summary(groups=groups, threshold_null=False)
-        assert s.settings["unit"] == "group"
-        assert s.settings["threshold_null"] is False
-        assert s.conf_int_results.get_groups() == ["a_b", "c"]
-        assert list(s.tables[1].index) == ["a_b", "c"]
-        assert s.tables[1].index.name == "group"
+        text = infer(results.get_ueifs_X()).summary().as_text()
+        assert "Method:" not in text and "Number of units: 5" in text
 
     def test_exports(self, fitted_ot):
         _, results = fitted_ot
-        s = results.summary(alternative="greater", groups={"a_b": [0, 1], "c": [2]})
+        s = results.infer(
+            alternative="greater", groups={"a_b": [0, 1], "c": [2]}).summary()
         latex = s.as_latex()
         assert latex.startswith("\\begin{table}") and "\\toprule" in latex
         assert "a\\_b" in latex and "$\\infty$" in latex
         html = s.as_html()
         assert "<table>" in html and s._repr_html_() == html
-        csv = s.as_csv().splitlines()
-        assert csv[0] == "group,estimate,se,ci_lower,ci_upper,zscore,pvalue,reject_null"
-        assert len(csv) == 3
 
     def test_text_works_without_pandas(self, fitted_ot, monkeypatch):
         import sys
 
         _, results = fitted_ot
-        s = results.summary()
+        s = results.infer().summary()
         monkeypatch.setitem(sys.modules, "pandas", None)
         assert "Feature Importance Results" in s.as_text()
-        assert s.settings["alternative"] == "two-sided"
-        s.conf_int_results.get_pvalue()
-        s.as_latex(), s.as_html(), s.as_csv()
-        with pytest.raises(ImportError, match="pip install pandas"):
-            s.tables
+        s.as_latex(), s.as_html()
 
 
 class TestResultEdgeCases:
@@ -348,42 +302,40 @@ class TestResultEdgeCases:
         import sys
 
         explainer, results = fitted_ot
-        ci = results.conf_int()
+        ci = results.infer()
         monkeypatch.setitem(sys.modules, "pandas", None)
         for result in (results, ci):
             with pytest.raises(ImportError, match="pip install pandas"):
-                result.to_frame()
-        assert results.top_features(1) == [1]
+                result.summary_frame()
         assert isinstance(ci.significant(), list)
 
     def test_frames_validate_names_and_target(self, fitted_ot):
         pytest.importorskip("pandas")
         explainer, results = fitted_ot
-        ci = results.conf_int(target="Z")
+        ci = results.infer(target="Z")
         for result in (results, ci):
             with pytest.raises(ValueError, match="feature_names"):
-                result.to_frame(feature_names=["only_one"])
+                result.summary_frame(feature_names=["only_one"])
         with pytest.raises(ValueError, match="target"):
-            results.to_frame(target="W")
-        frame = results.to_frame(target="Z")
+            results.summary_frame(target="W")
+        frame = results.summary_frame(target="Z")
         np.testing.assert_array_equal(frame["estimate"], results.get_phi_Z())
         np.testing.assert_array_equal(frame["se"], results.get_se_Z())
         assert frame.index.name == "feature"
-        assert ci.target == "Z" and ci.alpha == 0.05
 
     def test_group_names_and_adjusted_pvalues_in_frame(self, fitted_ot):
         pytest.importorskip("pandas")
         _, results = fitted_ot
-        ci = results.conf_int(
+        ci = results.infer(
             groups={"signal": [0, 1], "noise": [2, 3, 4]},
             multitest_method="bonferroni",
         )
-        frame = ci.to_frame()
+        frame = ci.summary_frame()
         assert frame.index.name == "group"
         assert list(frame.index) == ["signal", "noise"]
         assert ci.significant() == list(frame.index[frame["reject_null"]])
         np.testing.assert_array_equal(frame["pvalue_adj"], ci.get_pvalue_adj())
-        assert list(ci.to_frame(feature_names=["A", "B"]).index) == ["A", "B"]
+        assert list(ci.summary_frame(feature_names=["A", "B"]).index) == ["A", "B"]
 
     def test_getters_return_read_only_arrays(self, fitted_ot):
         _, results = fitted_ot
@@ -414,12 +366,6 @@ class TestResultEdgeCases:
         _, results = fitted_ot
         with pytest.raises(KeyError, match="phi_X_scpi"):
             results.get_phi_X_scpi()
-
-    def test_top_features_stable_ties(self):
-        results = ExplanationResults({"phi_X": np.array([1., 2., 2., 0.])})
-        assert results.top_features(2) == [1, 2]
-        assert results.top_features(0) == []
-        assert results.top_features(10) == [1, 2, 0, 3]
 
     @pytest.mark.parametrize("cls", [ExplanationResults, ConfIntResults])
     def test_repr_survives_missing_and_malformed_fields(self, cls):
@@ -463,44 +409,43 @@ class TestResultEdgeCases:
             _model, rng.standard_normal((30, 3)), method="both",
             nsamples=3, num_steps=5, compute_diagnostics=False,
         )
-        results = explainer(rng.standard_normal((5, 3)))
+        X_test = rng.standard_normal((5, 3))
+        results = explainer(X_test)
+        single = {}
+        for method in ("cpi", "scpi"):
+            other = FlowExplainer(_model, explainer.data, method=method, nsamples=3,
+                                  fit_flow=False, compute_diagnostics=False)
+            other.set_flow(explainer.flow_model)
+            single[method] = other(X_test)
         assert isinstance(results, ExplanationResults)
         assert results.n == 5 and results.explainer_name == "FlowExplainer"
         assert "Flow model: fitted" in repr(explainer)
         assert results.method == "both"
         text = repr(results)
-        assert "CPI and SCPI" in text and "get_phi_X_cpi()" in text
-        assert "get_phi_X_scpi()" in text and "get_phi_X()" not in text
+        assert "CPI and SCPI" in text and "get_phi_X()" in text
+        assert "get_phi_X_scpi()" in text and "infer_scpi()" in text
         for field in ("phi", "se", "std", "ueifs"):
             for space in ("X", "Z"):
-                cpi = getattr(results, f"get_{field}_{space}_cpi")()
+                cpi = getattr(results, f"get_{field}_{space}")()
                 scpi = getattr(results, f"get_{field}_{space}_scpi")()
                 assert cpi.shape == scpi.shape and not cpi.flags.writeable
-                # Unsuffixed getters name the two methods.
-                with pytest.raises(ValueError, match=f"get_{field}_{space}_cpi"):
-                    getattr(results, f"get_{field}_{space}")()
-        for method in ("cpi", "scpi"):
-            np.testing.assert_allclose(
-                getattr(results, f"get_ueifs_X_{method}")().mean(axis=0),
-                getattr(results, f"get_phi_X_{method}")(),
-            )
-            ci = results.conf_int(method=method, margin_method="fixed")
-            np.testing.assert_array_equal(
-                ci.get_score(), getattr(results, f"get_phi_X_{method}")()
-            )
-            assert ci.method == method and method.upper() in repr(ci)
-            groups = results.conf_int(method=method, groups={"a": [0, 1], "b": [2]})
-            assert groups.get_groups() == ["a", "b"]
-            s = results.summary(method=method)
-            assert s.settings["method"] == method
-            assert f"Method: FlowExplainer ({method.upper()})" in s.as_text()
-            np.testing.assert_array_equal(
-                results.importance("Z", method=method),
-                getattr(results, f"get_phi_Z_{method}")(),
-            )
-        for call in (results.conf_int, results.summary, results.importance):
-            with pytest.raises(ValueError, match="pass method='cpi' or method='scpi'"):
-                call()
+                # One call gives the values of both single-method explainers.
+                np.testing.assert_allclose(
+                    cpi, getattr(single["cpi"], f"get_{field}_{space}")())
+                np.testing.assert_allclose(
+                    scpi, getattr(single["scpi"], f"get_{field}_{space}")())
+        assert not np.array_equal(results.get_phi_X(), results.get_phi_X_scpi())
+        for method, infer in (("cpi", results.infer),
+                                 ("scpi", results.infer_scpi)):
+            for kwargs in ({"alpha": 0.1, "target": "Z"},
+                           {"groups": {"a": [0, 1], "b": [2]}}):
+                ci, expected = infer(**kwargs), single[method].infer(**kwargs)
+                assert ci.settings["method"] == method and method.upper() in repr(ci)
+                assert ci.names == expected.names
+                np.testing.assert_allclose(ci.get_score(), expected.get_score())
+                np.testing.assert_allclose(ci.get_pvalue(), expected.get_pvalue())
+                assert (f"Method: FlowExplainer ({method.upper()})"
+                        in ci.summary().as_text())
         unfitted = FlowExplainer(_model, explainer.data, fit_flow=False)
         assert "not fitted (call fit_flow())" in repr(unfitted)
         assert repr(FlowExplainer.__new__(FlowExplainer)).startswith("FlowExplainer")

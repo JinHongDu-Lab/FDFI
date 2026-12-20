@@ -74,33 +74,31 @@ results = explainer(X_test)
 print(results)
 phi_X = results.get_phi_X()
 se_X = results.get_se_X()
-# With pandas installed: results.to_frame(sort=True)
+# With pandas installed: results.summary_frame(sort=True)
 
 # Confidence intervals (post-hoc)
-ci = results.conf_int(alpha=0.05, target="X", alternative="two-sided")
+ci = results.infer(alpha=0.05, target="X", alternative="two-sided")
 lower, upper = ci.get_ci()
 pvalues = ci.get_pvalue()
 
 # With multiple testing correction (e.g., FDR control)
-ci_fdr = results.conf_int(multitest_method="fdr_bh")
-summary = results.summary(multitest_method="fdr_bh")
-print(summary)                      # formatted table
-summary.settings["margin"]          # settings of the inference (here the margin m)
-summary.conf_int_results            # ConfIntResults behind the table
-summary.tables[1]                   # results table as a pandas DataFrame
-summary.as_latex()                  # also as_text(), as_html(), as_csv()
+ci_fdr = results.infer(multitest_method="fdr_bh")
+ci_fdr.settings["margin"]           # settings of the inference (here the margin m)
+ci_fdr.summary_frame()                   # results as a pandas DataFrame
+print(ci_fdr.summary())             # formatted table
+ci_fdr.summary().as_latex()         # also as_text(), as_html()
 ```
 
-Inference is a method of the results of each call: `results.conf_int()` and
-`results.summary()` use only the values held by `results`, so they can be
-called repeatedly with different settings, and calling the explainer on new
-data returns new results without changing earlier ones.
+Inference is a method of the results of each call: `results.infer()` uses
+only the values held by `results`, so it can be called repeatedly with
+different settings, and calling the explainer on new data returns new results
+without changing earlier ones.
 
 Result objects expose their values through `get_*()` methods, such as
 `results.get_phi_Z()`, `results.get_ueifs_X()` (per-sample pseudo outcomes),
 `ci.get_score()`, and `ci.get_ranking()`.
-Use `to_frame()` for a pandas table, `top_features()` for the most important
-features, and `significant()` for significant features or groups.
+Use `summary_frame()` for a pandas table (`results.summary_frame(sort=True)` puts the most
+important features first) and `ci.significant()` for significant features or groups.
 
 ### Visualization
 
@@ -134,7 +132,7 @@ diagnostics_plot(explainer.diagnostics, feature_names=feature_names, show=False)
 
 ### Confidence-interval defaults
 
-By default, `conf_int()` uses:
+By default, `infer()` uses:
 
 - `var_floor_method="mixture"`
 - `margin_method="auto"`: the margin is 0 for fewer than 10 units, the gap rule is used for fewer than 30 units, and the mixture rule otherwise. A margin chosen from the estimates is exploratory; the summary table states the null hypothesis and the margin it tests against.
@@ -197,7 +195,7 @@ results = explainer(X_test)
 # results.get_phi_X(): same as phi_Z (Z-space methods)
 
 # Confidence intervals
-ci = results.conf_int(alpha=0.05, target="Z", alternative="two-sided")
+ci = results.infer(alpha=0.05, target="Z", alternative="two-sided")
 ```
 
 ### Explainer diagnostics

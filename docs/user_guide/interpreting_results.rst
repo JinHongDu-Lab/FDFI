@@ -3,7 +3,7 @@ Interpreting Results
 
 After calling an explainer, FDFI returns two kinds of objects: the
 ``ExplanationResults`` from ``explainer(X_test)`` and the ``ConfIntResults``
-from ``results.conf_int()``. This page explains what every getter
+from ``results.infer()``. This page explains what every getter
 means and when to prefer X-space versus Z-space attribution.
 
 .. contents:: On this page
@@ -33,7 +33,7 @@ Calling any working explainer returns an object with the following getters:
      - ``(d,)``
      - Standard error of ``phi_X`` (across test samples).  Use this for error
        bars in :func:`~fdfi.plots.summary_bar` and confidence intervals in
-       :meth:`~fdfi.results.ExplanationResults.conf_int`.
+       :meth:`~fdfi.results.ExplanationResults.infer`.
    * - ``get_std_X()``
      - ``(d,)``
      - Standard deviation of per-sample UEIFs in X-space (``se_X * sqrt(n)``).
@@ -57,10 +57,14 @@ Calling any working explainer returns an object with the following getters:
      - ``(n_test, d)``
      - Per-sample UEIFs in Z-space.
 
-The object also provides the inference methods ``conf_int()`` and
-``summary()``, computed from the values it holds. Calling the explainer again
-returns a new object and leaves this one unchanged, and ``conf_int()`` can be
-called repeatedly with different settings.
+The object also provides the inference method ``infer()``, computed from
+the values it holds. Calling the explainer again returns a new object and
+leaves this one unchanged, and ``infer()`` can be called repeatedly with
+different settings.
+
+With ``FlowExplainer(method='both')`` these getters return CPI, the same
+getters with the suffix ``_scpi`` (``get_phi_X_scpi()``, ...) return SCPI, and
+``infer()`` and ``infer_scpi()`` test CPI and SCPI.
 
 Per-Sample UEIFs
 ~~~~~~~~~~~~~~~~
@@ -77,18 +81,18 @@ call; the explainer does not keep them.
    ``get_phi_X()`` sets the estimate of a feature with a negative mean to 0,
    so computing the mean and standard error of ``get_ueifs_X()`` or
    ``get_ueifs_Z()`` directly gives wrong results. For inference use
-   ``results.conf_int()``, or
-   ``fdfi.inference.conf_int(results.get_ueifs_X(), n_folds=results.n_folds)``.
+   ``results.infer()``, or
+   ``fdfi.inference.infer(results.get_ueifs_X(), n_folds=results.n_folds)``.
 
    The results of ``Crossfitting`` on new data (``cf(X_new)``) average the
    estimates of the fold explainers and keep no per-sample UEIFs, so
-   ``get_ueifs_X()``, ``get_ueifs_Z()`` and ``conf_int(groups=...)`` raise
-   ``ValueError``; feature-level ``conf_int()`` and ``summary()`` work.
+   ``get_ueifs_X()``, ``get_ueifs_Z()`` and ``infer(groups=...)`` raise
+   ``ValueError``; feature-level ``infer()`` works.
 
 These are used by :func:`~fdfi.plots.summary_plot` (beeswarm),
 :func:`~fdfi.plots.waterfall_plot`, :func:`~fdfi.plots.force_plot`,
 :func:`~fdfi.plots.dependence_plot`, and
-:meth:`~fdfi.results.ExplanationResults.conf_int` with ``groups=``.
+:meth:`~fdfi.results.ExplanationResults.infer` with ``groups=``.
 
 .. code-block:: python
 
@@ -124,10 +128,10 @@ Both spaces answer different questions:
 
 ----
 
-The ``conf_int()`` Object
+The ``infer()`` Object
 ------------------------
 
-:meth:`~fdfi.results.ExplanationResults.conf_int` returns a ``ConfIntResults`` with the
+:meth:`~fdfi.results.ExplanationResults.infer` returns a ``ConfIntResults`` with the
 following getters (arrays have length ``d`` for feature-level output, or length
 ``G`` for group-level output):
 
@@ -161,6 +165,9 @@ following getters (arrays have length ``d`` for feature-level output, or length
      - ``ndarray (d,)``
      - Upper confidence-interval bound.  ``+inf`` when
        ``alternative='greater'``.
+   * - ``get_ci()``
+     - ``(ndarray, ndarray)``
+     - Both bounds as ``(lower, upper)``.
    * - ``get_reject_null()``
      - ``ndarray[bool] (d,)``
      - ``True`` where the null hypothesis is rejected at significance level
@@ -173,27 +180,49 @@ following getters (arrays have length ``d`` for feature-level output, or length
      - ``ndarray (d,)``
      - Multiple-testing-adjusted p-value.  Returns None unless
        ``multitest_method`` was specified (e.g. ``'fdr_bh'``).
-   * - ``get_margin()``
-     - ``float``
-     - The margin ``m`` of ``H0: phi <= m`` (see :doc:`statistical_inference`).
-   * - ``get_margin_method()``
+
+``ci.names`` lists the feature indices, or the group names when ``groups=`` was
+passed to ``infer()``; ``ci.significant()`` the names of the significant
+units; and ``ci.summary_frame()`` and ``ci.summary()`` give all results as a pandas
+data frame and as a formatted table.
+
+The settings with a single value are in the dictionary ``ci.settings``:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 18 60
+
+   * - Key
+     - Type
+     - Description
+   * - ``"explainer"``
      - ``str``
-     - How the margin was selected: ``'fixed'``, ``'gap'``, or ``'mixture'``.
-   * - ``get_margin_units()``
-     - ``ndarray``
-     - Indices of the units whose estimate equals the margin under the gap
-       rule (their z-statistic is 0); empty for other rules.
-   * - ``get_alternative()``
+     - Class name of the explainer.
+   * - ``"method"``
+     - ``str``
+     - Importance method: ``'cpi'`` or ``'scpi'``.
+   * - ``"target"``
+     - ``str``
+     - ``'X'`` or ``'Z'``.
+   * - ``"alpha"``
+     - ``float``
+     - Significance level.
+   * - ``"alternative"``
      - ``str``
      - ``'two-sided'``, ``'greater'``, or ``'less'``.
-   * - ``get_groups()``
-     - ``list[str]``
-     - Group names.  Returns None unless ``groups=`` was passed to
-       ``conf_int()``.
+   * - ``"multitest_method"``
+     - ``str``
+     - Multiple-testing correction, or None.
+   * - ``"margin"``
+     - ``float``
+     - The margin ``m`` of ``H0: phi <= m`` (see :doc:`statistical_inference`).
+   * - ``"margin_method"``
+     - ``str``
+     - The rule that set the margin: ``'fixed'``, ``'gap'``, or ``'mixture'``.
 
 .. code-block:: python
 
-   ci = results.conf_int(alpha=0.05, alternative="greater")
+   ci = results.infer(alpha=0.05, alternative="greater")
    lower, upper = ci.get_ci()
 
    import numpy as np

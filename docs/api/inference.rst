@@ -5,21 +5,21 @@ Overview
 --------
 
 The ``fdfi.inference`` module holds the Wald intervals and tests behind
-:meth:`~fdfi.results.ExplanationResults.conf_int`. :func:`~fdfi.inference.conf_int`
+:meth:`~fdfi.results.ExplanationResults.infer`. :func:`~fdfi.inference.infer`
 applies the same tests to per-observation contributions computed outside an
 explainer, for example in a user-written cross-fitting loop:
 
 .. code-block:: python
 
-   from fdfi.inference import conf_int
+   from fdfi.inference import infer
 
    # ueifs: (n, d) held-out contributions pooled over two folds
-   ci = conf_int(ueifs, n_folds=2, alternative="greater", margin_method="fixed")
-   ci.to_frame()
+   ci = infer(ueifs, n_folds=2, alternative="greater", margin_method="fixed")
+   ci.summary_frame()
 
 Functions
 ---------
 
-.. autofunction:: fdfi.inference.conf_int
+.. autofunction:: fdfi.inference.infer
 
 .. autofunction:: fdfi.inference.wald_inference

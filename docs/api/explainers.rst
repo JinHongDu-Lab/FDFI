@@ -21,10 +21,9 @@ The following methods are available on all working explainer classes
 ``__call__(X_test)``
     Compute per-sample UEIFs and aggregate them to ``phi_X`` / ``phi_Z`` plus
     standard errors. Returns an ``ExplanationResults`` with
-    ``get_*()`` accessors, ``importance()``, ``to_frame()`` and
-    ``top_features()``, the per-sample UEIFs (``get_ueifs_X()``,
-    ``get_ueifs_Z()``), and the inference methods ``conf_int()`` and
-    ``summary()`` described below.
+    ``get_*()`` accessors, ``summary_frame()``, the per-sample UEIFs
+    (``get_ueifs_X()``, ``get_ueifs_Z()``), and the inference method
+    ``infer()`` described below.
 
 ``diagnose(X_orig=None, Z_full=None, report_title='')``
     (Re-)compute latent independence (dCor) and distribution fidelity (MMD)
@@ -42,46 +41,48 @@ with different settings:
    r1 = explainer(X1, y=y1)
    r2 = explainer(X2, y=y2)               # r1 is unchanged
 
-   r1.conf_int().get_score()
-   r1.conf_int(alpha=0.1, alternative="greater")
-   r1.conf_int(groups={"x0x1": [0, 1], "x2": [2]})
-   print(r2.summary(multitest_method="fdr_bh"))
+   r1.infer().get_score()
+   r1.infer(alpha=0.1, alternative="greater")
+   r1.infer(groups={"x0x1": [0, 1], "x2": [2]})
+   print(r2.infer(multitest_method="fdr_bh").summary())
 
-``results.conf_int(alpha=0.05, alternative='two-sided', margin=0.0, multitest_method=None, ...)``
+``results.infer(alpha=0.05, alternative='two-sided', margin=0.0, multitest_method=None, ...)``
     Compute confidence intervals and p-values from the estimates and
     per-sample UEIFs held by ``results``. Returns a ``ConfIntResults`` with
-    ``get_*()`` accessors, ``to_frame()`` and ``significant()`` methods. See
+    ``get_*()`` accessors, ``summary_frame()`` and ``significant()`` methods, and
+    the settings used in the dictionary ``settings``. See
     :doc:`../user_guide/statistical_inference` for detailed usage.
 
-``results.summary(alpha=0.05, **kwargs)``
-    Return a ``FeatureImportanceSummary`` of the inference computed by
-    ``results.conf_int(**kwargs)``. ``print()`` shows the table of
-    importances, standard errors, intervals and tests; ``.settings`` (a
-    dictionary) and ``.conf_int_results`` (a ``ConfIntResults``) give the
-    settings and results of the inference, ``.tables`` gives both as pandas
-    data frames, and ``as_text()``, ``as_latex()``, ``as_html()`` and
-    ``as_csv()`` export the table.
+``ci.summary()``
+    Return the results ``ci`` of ``infer()`` as a formatted table, without
+    computing them again. ``print()`` shows the importances, standard errors,
+    intervals and tests, and ``as_text()``, ``as_latex()`` and ``as_html()``
+    export the table.
 
 Result containers are plain classes. Read values through methods such as
 ``results.get_phi_X()``, ``results.get_se_Z()``, ``ci.get_score()`` and
-``ci.get_pvalue()``. ``ci.get_ci()`` returns the ``(lower, upper)`` arrays.
+``ci.get_pvalue()``. ``ci.get_ci()`` returns the ``(lower, upper)`` arrays,
+``ci.get_ci_lower()`` and ``ci.get_ci_upper()`` one of them.
 ``results.method`` records the importance method (``'cpi'`` or ``'scpi'``).
-For FlowExplainer with ``method='both'`` the results hold both, and every
-field is named with its method: ``get_phi_X_cpi()`` and
-``get_phi_X_scpi()``, ``get_ueifs_X_cpi()`` and ``get_ueifs_X_scpi()``, and
-so on; the getters without a suffix raise ``ValueError``. Inference then
-names the method too:
+For FlowExplainer with ``method='both'`` the results hold both: fields
+without a suffix are CPI, and the SCPI fields have the suffix ``_scpi``
+(``get_phi_X()`` and ``get_phi_X_scpi()``, ``get_ueifs_X()`` and
+``get_ueifs_X_scpi()``, and so on). ``infer()`` then tests CPI, and
+``infer_scpi()``, with the same arguments, SCPI:
 
 .. code-block:: python
 
    rb = FlowExplainer(model, X_train, method="both")(X_test)
-   rb.conf_int(method="cpi")
-   print(rb.summary(method="scpi", alternative="greater"))
+   rb.infer(alternative="greater")                   # CPI
+   rb.infer_scpi(alternative="greater")              # SCPI
 
-``get_groups()``,
-``get_pvalue_adj()`` and ``get_multitest_method()`` return ``None`` when
-not applicable. Other getters raise ``KeyError`` for unavailable fields.
-Calling ``to_frame()`` requires pandas, imported only when this method is used.
+``ci.names`` lists the feature indices or group names. ``ci.settings`` holds
+the settings with a single value: ``explainer``, ``method``, ``target``,
+``alpha``, ``alternative``, ``multitest_method``, ``margin`` and
+``margin_method`` (the rule that set the margin). ``ci.get_pvalue_adj()``
+returns ``None`` without multiple testing. Other getters raise ``KeyError``
+for unavailable fields.
+Calling ``summary_frame()`` requires pandas, imported only when this method is used.
 
 .. autoclass:: fdfi.results.ExplanationResults
    :members:
@@ -170,7 +171,7 @@ point for most use cases.
    print("Standard errors:", results.get_se_X())
 
    # Compute confidence intervals with FDR control (Benjamini-Hochberg)
-   ci = results.conf_int(multitest_method='fdr_bh', alpha=0.05)
+   ci = results.infer(multitest_method='fdr_bh', alpha=0.05)
    print("Significant features after FDR control:", ci.significant())
    print("Adjusted p-values:", ci.get_pvalue_adj())
 
@@ -271,7 +272,7 @@ package's CPI.
 
    print("Z-space importance (CPI):", results.get_phi_Z())
    print("Confidence intervals:")
-   ci = results.conf_int(alpha=0.05, target="Z")
+   ci = results.infer(alpha=0.05, target="Z")
 
 **Example with SCPI (Sobol-CPI):**
 
@@ -344,8 +345,8 @@ intervals even when the sample size is small.
        random_state=42,
    )
    results = cf()               # cross-fit on X_background
-   ci = results.conf_int(alpha=0.05)
-   print(results.summary())
+   ci = results.infer(alpha=0.05)
+   print(ci.summary())
 
 **Example — using a custom sklearn splitter:**
 
@@ -385,19 +386,19 @@ intervals even when the sample size is small.
    ``get_ueifs_Z()``) pooled over ``results.n_folds`` folds. Their standard
    error uses ``sqrt(n (K - 1) / K)``, and ``get_phi_X()`` sets the estimate
    of a feature with a negative mean to 0, so do not compute inference from
-   them directly: use ``results.conf_int()``, or
-   ``fdfi.inference.conf_int(results.get_ueifs_X(), n_folds=results.n_folds)``.
+   them directly: use ``results.infer()``, or
+   ``fdfi.inference.infer(results.get_ueifs_X(), n_folds=results.n_folds)``.
 
    ``results_new = cf(X_test)`` keeps only the averaged estimates and pooled
    standard errors of the fold explainers, so ``get_ueifs_X()``,
-   ``get_ueifs_Z()`` and ``results_new.conf_int(groups=...)`` raise
-   ``ValueError``; feature-level ``conf_int()`` and ``summary()`` work.
+   ``get_ueifs_Z()`` and ``results_new.infer(groups=...)`` raise
+   ``ValueError``; feature-level ``infer()`` works.
 
 Group Importance
 ----------------
 
 The results of all explainer classes support group-level feature importance
-via the ``groups`` argument of ``results.conf_int()``, which aggregates the
+via the ``groups`` argument of ``results.infer()``, which aggregates the
 per-sample UEIFs held by the results to group-level importance, standard
 errors, and p-values. The results of ``Crossfitting`` on new data
 (``cf(X_new)``) hold no per-sample UEIFs and support feature-level
@@ -420,10 +421,10 @@ Groups can be specified as:
    results = explainer(X_test)
 
    groups = {"signal": [0, 1, 2], "noise": [3, 4, 5, 6, 7, 8, 9]}
-   res = results.conf_int(groups=groups)
+   res = results.infer(groups=groups)
 
    for name, imp, se, p in zip(
-       res.get_groups(), res.get_score(), res.get_se(), res.get_pvalue()
+       res.names, res.get_score(), res.get_se(), res.get_pvalue()
    ):
        print(f"{name}: importance={imp:.4f}  se={se:.4f}  p={p:.4f}")
 
@@ -439,7 +440,7 @@ Groups can be specified as:
        "group_B": [0, 1, 1, 0, 0],   # feature 1 in both A and B
        "group_C": [0, 0, 0, 1, 1],
    })
-   res = results.conf_int(groups=df_groups)
+   res = results.infer(groups=df_groups)
 
 **Example — with Crossfitting:**
 
@@ -449,4 +450,4 @@ Groups can be specified as:
 
    cf = Crossfitting(model.predict, X_background, cv=5, nsamples=50)
    results = cf()  # cross-fit first
-   res = results.conf_int(groups={"signal": [0, 1, 2], "noise": [3, 4]})
+   res = results.infer(groups={"signal": [0, 1, 2], "noise": [3, 4]})

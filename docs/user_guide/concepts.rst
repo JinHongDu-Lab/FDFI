@@ -213,7 +213,7 @@ Confidence Intervals
 --------------------
 
 A key advantage of DFI is **built-in uncertainty quantification**. The 
-``conf_int()`` method provides:
+``infer()`` method provides:
 
 - Standard errors computed across samples
 - Confidence intervals using normal approximation
@@ -222,7 +222,9 @@ A key advantage of DFI is **built-in uncertainty quantification**. The
 - **Multiple Testing Correction**: control of False Discovery Rate (FDR) or
   Family-Wise Error Rate (FWER) via ``multitest_method``.
 
-The returned ``ConfIntResults`` exposes these fields through ``get_*()`` methods:
+The returned ``ConfIntResults`` exposes these fields through ``get_*()`` methods,
+and the group or feature names as
+``names``:
 
 .. list-table::
    :header-rows: 1
@@ -246,8 +248,6 @@ The returned ``ConfIntResults`` exposes these fields through ``get_*()`` methods
      - p-value of the test set by ``alternative``.
    * - ``pvalue_adj``
      - Multiple-testing-adjusted p-values (present when ``multitest_method`` is set).
-   * - ``groups``
-     - List of group names (present when ``groups`` argument is provided).
 
 This enables **statistical feature selection**: identify features that are 
 significantly different from zero or a practical threshold.
@@ -256,7 +256,7 @@ Multiple Testing Correction
 ---------------------------
 
 When testing hundreds of features simultaneously, the probability of obtaining
-false positives (Type I errors) increases. ``conf_int()`` supports multiple
+false positives (Type I errors) increases. ``infer()`` supports multiple
 testing corrections using the ``statsmodels`` library.
 
 By setting ``multitest_method``, you can choose from various correction methods:
@@ -264,7 +264,7 @@ By setting ``multitest_method``, you can choose from various correction methods:
 - **FWER Control**: ``'bonferroni'``, ``'holm'``, ``'sidak'``, etc.
 - **FDR Control**: ``'fdr_bh'`` (Benjamini-Hochberg), ``'fdr_by'`` (Benjamini-Yekutieli).
 
-When a correction is applied, ``conf_int()`` returns adjusted p-values as
+When a correction is applied, ``infer()`` returns adjusted p-values as
 ``pvalue_adj``, and the ``reject_null`` decision is updated to reflect the
 specified ``alpha`` (e.g., FDR < 0.05).
 
@@ -272,7 +272,7 @@ Group-Level Importance
 ----------------------
 
 In many applications features naturally belong to **groups** (e.g., genomic
-regions, sensor categories, feature families).  The ``conf_int()`` method
+regions, sensor categories, feature families).  The ``infer()`` method
 supports a ``groups`` argument that aggregates per-sample UEIFs across features
 within each group and reports group-level importance with proper uncertainty.
 
@@ -297,7 +297,7 @@ negative mean before aggregation, preventing estimation noise from
 artificially deflating group importance.
 
 The former ``group_importance()`` method of the explainers has been removed;
-use ``results.conf_int(groups=...)`` on the results of a call.
+use ``results.infer(groups=...)`` on the results of a call.
 
 Further Reading
 ---------------

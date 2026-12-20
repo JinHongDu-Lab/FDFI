@@ -615,8 +615,8 @@ class FlowExplainer(Explainer):
         Returns
         -------
         ExplanationResults
-            Result with ``get_*()`` accessors, ``importance()``,
-            ``to_frame()`` and ``top_features()``. Contains:
+            Result with ``get_*()`` accessors, ``summary_frame()`` and
+            ``infer()``. Contains:
             - phi_Z: Z-space importance (d,) - CPI or SCPI depending on method
             - std_Z: Standard deviation (d,)
             - se_Z: Standard error (d,)
@@ -624,18 +624,17 @@ class FlowExplainer(Explainer):
             - std_X: Standard deviation (d,)
             - se_X: Standard error (d,)
             - ueifs_X, ueifs_Z: pseudo outcomes of each observation (n, d)
-            When method='both', every field is named with its method:
-            ``phi_X_cpi`` and ``phi_X_scpi``, ``ueifs_X_cpi`` and
-            ``ueifs_X_scpi``, and so on (``get_phi_X_cpi()``, ...).
+            When method='both', these are CPI, and the SCPI fields have the
+            suffix ``_scpi`` (``get_phi_X_scpi()``, ...).
         """
         if self.method != "both":
             return self._explain(X, y)
         ueifs = self._ueifs_by_method(X, y)
         results = {}
-        for method in ("cpi", "scpi"):
+        for method, suffix in (("cpi", ""), ("scpi", "_scpi")):
             fields = self._moments(*ueifs[method])
             fields.update(ueifs_X=ueifs[method][0], ueifs_Z=ueifs[method][1])
-            results.update({f"{k}_{method}": v for k, v in fields.items()})
+            results.update({f"{k}{suffix}": v for k, v in fields.items()})
         n = X.shape[0]
         self._last_n = n
         return ExplanationResults(

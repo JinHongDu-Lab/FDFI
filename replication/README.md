@@ -128,7 +128,7 @@ build tool (setuptools). To reproduce the Linux environment exactly, install
 Read explainer output with methods such as `results.get_phi_X()` and
 `results.get_se_X()`. For inference, use `ci.get_score()`, `ci.get_ci()`
 (the lower and upper bounds), `ci.get_pvalue()` and `ci.get_ranking()`.
-Both result classes also provide `to_frame()` for a pandas table.
+Both result classes also provide `summary_frame()` for a pandas table.
 
 ## 3. Replication
 

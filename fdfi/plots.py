@@ -982,7 +982,7 @@ def confidence_interval_plot(
     **kwargs: Any,
 ):
     """
-    Plot FDFI confidence intervals from ``conf_int()`` output.
+    Plot FDFI confidence intervals from ``infer()`` output.
 
     For two-sided CIs both error bar arms are drawn with flat caps.  For
     one-sided CIs (``alternative='greater'`` or ``'less'``) the open arm is
@@ -993,7 +993,7 @@ def confidence_interval_plot(
     Parameters
     ----------
     ci_results : ConfIntResults
-        Results returned by ``results.conf_int()``.
+        Results returned by ``results.infer()``.
     feature_names : sequence of str, optional
         Feature names. If ``ci_results`` contains ``groups``, those group names
         are used by default.
@@ -1024,16 +1024,16 @@ def confidence_interval_plot(
 
     Examples
     --------
-    >>> ci = results.conf_int(alpha=0.05, target="X")
+    >>> ci = results.infer(alpha=0.05, target="X")
     >>> confidence_interval_plot(ci, feature_names=feature_names, show=False)
 
-    >>> ci_one = results.conf_int(alpha=0.05, alternative="greater")
+    >>> ci_one = results.infer(alpha=0.05, alternative="greater")
     >>> confidence_interval_plot(ci_one, feature_names=feature_names, show=False)
     """
     if not isinstance(ci_results, ConfIntResults):
         raise TypeError(
             "confidence_interval_plot() takes the ConfIntResults object "
-            f"returned by results.conf_int(), not {type(ci_results).__name__}."
+            f"returned by results.infer(), not {type(ci_results).__name__}."
         )
     score = _as_1d(ci_results.get_score(), "ci_results.get_score()")
     lower, upper = ci_results.get_ci()
@@ -1041,21 +1041,21 @@ def confidence_interval_plot(
         raise ValueError("max_display must be positive")
 
     # -- Alternative hypothesis ------------------------------------------
-    alternative = ci_results.get_alternative()
+    alternative = ci_results.settings["alternative"]
     if alternative not in ("two-sided", "greater", "less"):
         raise ValueError(
-            f"ci_results.get_alternative() must be 'two-sided', 'greater', or 'less';"
+            "ci_results.settings['alternative'] must be 'two-sided', 'greater', or 'less';"
             f" got {alternative!r}"
         )
 
-    lower = _as_1d(lower, "ci_results.get_ci_lower()")
-    upper = _as_1d(upper, "ci_results.get_ci_upper()")
+    lower = _as_1d(lower, "ci_results.get_ci()[0]")
+    upper = _as_1d(upper, "ci_results.get_ci()[1]")
     n_features = score.shape[0]
     if lower.shape[0] != n_features or upper.shape[0] != n_features:
         raise ValueError("score, ci_lower, and ci_upper must have the same length")
 
-    if feature_names is None and ci_results.get_groups() is not None:
-        names = _feature_names(ci_results.get_groups(), n_features)
+    if feature_names is None and ci_results._data.get("groups") is not None:
+        names = _feature_names(ci_results.names, n_features)
     else:
         names = _feature_names(feature_names, n_features)
 
@@ -1153,7 +1153,7 @@ def confidence_interval_plot(
             eb_kwargs["xlolims"] = True
         ax.errorbar(value, y, xerr=err.reshape(2, 1), **eb_kwargs)
 
-    margin = ci_results.get_margin()
+    margin = ci_results.settings["margin"]
     if np.ndim(margin) == 0:
         ax.axvline(float(margin), color="#555555", linestyle="--", linewidth=0.9)
     ax.axvline(0.0, color="#999999", linestyle=":", linewidth=0.8)

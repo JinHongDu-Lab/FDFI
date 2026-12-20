@@ -26,7 +26,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.utils import shuffle
 
 from fdfi.explainers import EOTExplainer, FlowExplainer, OTExplainer
-from fdfi.inference import conf_int
+from fdfi.inference import infer
 
 
 DESIGN_STATUS = "REFERENCE_EXPERIMENT_1_SPECIFICATION"
@@ -435,13 +435,13 @@ def _benchmark_inference(
     y: np.ndarray,
     n_folds: int = N_FOLDS,
 ) -> dict[str, object]:
-    """One-sided tests of H0: phi_j <= 0 with ``fdfi.inference.conf_int``.
+    """One-sided tests of H0: phi_j <= 0 with ``fdfi.inference.infer``.
 
     Every feature is its own group, so ``threshold_null`` sets the
     contributions of a feature with negative mean to zero. The fixed variance
     floor adds the Appendix B constant
     ``c = min(sd(Y), Var(Y), Var(Y)^2, Var(Y)^4) / d^2`` to the variance of the
-    contributions: ``conf_int`` adds ``var_floor_c^2 / n`` to the squared
+    contributions: ``infer`` adds ``var_floor_c^2 / n`` to the squared
     standard error, whose scale is ``n (K - 1) / K`` with K folds.
     """
     ueifs = np.asarray(ueifs, dtype=float)
@@ -451,7 +451,7 @@ def _benchmark_inference(
     var_y = float(np.var(y, ddof=1))
     floor_c = min(np.sqrt(var_y), var_y, var_y**2, var_y**4) / d**2
     fold_scale = n_folds / (n_folds - 1) if n_folds > 1 else 1.0
-    ci = conf_int(
+    ci = infer(
         ueifs,
         alpha=ALPHA,
         groups=np.arange(d),
@@ -468,8 +468,8 @@ def _benchmark_inference(
         "se": ci.get_se(),
         "pvalue": ci.get_pvalue(),
         "reject_null": ci.get_reject_null(),
-        "margin": ci.get_margin(),
-        "margin_method": ci.get_margin_method(),
+        "margin": ci.settings["margin"],
+        "margin_method": ci.settings["margin_method"],
         "variance_floor_c": floor_c,
     }
 
