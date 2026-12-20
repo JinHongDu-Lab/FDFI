@@ -82,6 +82,7 @@ Installation
 
    user_guide/installation
    user_guide/concepts
+   user_guide/named_inputs
    user_guide/choosing_explainer
    user_guide/interpreting_results
    user_guide/statistical_inference

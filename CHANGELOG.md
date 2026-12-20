@@ -1,6 +1,17 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- Numeric DataFrames and aligned response Series for OT, EOT, Flow and
+  Crossfitting. Feature names follow each result into tables, summaries and
+  plots. Bound predictors with ``feature_names_in_`` receive named
+  inputs. Set ``model_input="dataframe"`` for a name-dependent wrapper.
+- A runnable example in ``examples/held_out.py`` separates model training,
+  transformation fitting and evaluation, with and without responses.
+- Input checks for feature schemas, responses, predictions, settings, losses,
+  inference groups and plots. Reordered columns and misaligned response indices
+  now raise errors. Overlapping groups and one-sided intervals remain supported.
+
 ### Changed
 - **Inference is a method of the results object**: ``results.conf_int()``
   replaces ``explainer.conf_int()``. The old method used the results saved by

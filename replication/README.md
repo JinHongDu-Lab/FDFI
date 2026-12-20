@@ -4,6 +4,22 @@
 This folder contains the software and the replication materials for all
 computational results in the manuscript.
 
+## Testing the development checkout
+
+The archived 0.2.1 source predates the results-based inference interface.
+When checking this revision from Git, run the following from `replication/`
+in a fresh environment before using the scripts. The second command replaces
+the archived package in that environment with the adjacent source tree.
+
+```bash
+python -m pip install -r requirements.txt
+python -m pip install --no-deps --force-reinstall ..
+python -c "from fdfi.inference import conf_int; from fdfi.results import ExplanationResults as R; print(R.summary_frame)"
+```
+
+For a standalone distribution, rebuild and verify the bundled source archive
+from the agreed release commit before distributing the replication folder.
+
 ## 1. Folder structure
 
 ```

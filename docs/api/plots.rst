@@ -8,18 +8,26 @@ The ``fdfi.plots`` module provides static Matplotlib visualizations for FDFI
 diagnostics and results. All functions return Matplotlib objects and accept
 ``show=False`` for tests, scripts, and documentation builds.
 
-Typical inputs come directly from explainer results:
+Pass a result object to retain its labels. A named feature matrix must match
+the result's column order. Explicit ``feature_names`` override display labels.
+Array inputs remain supported. With Flow's ``method="both"``, the unsuffixed
+values are CPI. For SCPI use the corresponding array getters and
+``results.conf_int_scpi()``. Latent diagnostics use coordinate labels.
 
 .. code-block:: python
 
    results = explainer(X_test)
    ci = results.conf_int(alpha=0.05, target="X")
-   feature_names = [f"X{i}" for i in range(X_test.shape[1])]
+   summary_bar(results, show=False)
+   summary_plot(results, features=X_test, show=False)
+   confidence_interval_plot(ci, show=False)
+   diagnostics_plot(explainer.diagnostics, show=False)
+   waterfall_plot(results, features=X_test, row=0, show=False)
+   dependence_plot(0, results, X_test, show=False)
+   force_plot(0.0, results, show=False)  # mean across rows
 
-   summary_bar(results.get_phi_X(), results.get_se_X(), feature_names, show=False)
-   summary_plot(results.get_ueifs_X(), features=X_test, feature_names=feature_names, show=False)
-   confidence_interval_plot(ci, feature_names=feature_names, show=False)
-   diagnostics_plot(explainer.diagnostics, feature_names=feature_names, show=False)
+For the explicit array examples below, define display labels with
+``feature_names = [f"X{i}" for i in range(X_test.shape[1])]``.
 
 Global Importance
 -----------------
