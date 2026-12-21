@@ -18,7 +18,8 @@ from matplotlib.figure import Figure
 from scipy.cluster import hierarchy
 from scipy.spatial import distance
 
-from .results import ConfIntResults
+from . import _validation as check
+from .results import ConfIntResults, ExplanationResults
 
 ArrayLike = Union[np.ndarray, Sequence[float]]
 FeatureRef = Union[int, str]
@@ -35,18 +36,55 @@ __all__ = [
 ]
 
 
-def _as_1d(values: ArrayLike, name: str) -> np.ndarray:
+def _plot_labels(values, features, explicit):
+    """Resolve display labels without relabelling a misordered feature matrix."""
+
+    def labels(arg):
+        if isinstance(arg, ExplanationResults):
+            return arg.feature_names
+        if hasattr(arg, "iloc") and arg.ndim == 1:
+            if not arg.index.is_unique:
+                raise ValueError("feature labels must be unique")
+            return tuple(arg.index)
+        return check.columns(arg)
+
+    names, other = labels(values), labels(features)
+    check.check_columns(other, names, "features")
+    if hasattr(values, "columns") and hasattr(features, "columns"):
+        check.check_index(values, features, "features")
+    return explicit if explicit is not None else names or other
+
+
+def _contributions(values, features, names):
+    names = _plot_labels(values, features, names)
+    if isinstance(values, ExplanationResults):
+        result = values
+        values = result.get_ueifs_X()
+        if hasattr(features, "columns"):
+            index = result.evaluation_index
+            if index is not None and not index.equals(features.index):
+                raise ValueError(
+                    "features index must match the evaluation index in the same row order"
+                )
+    array = check.numeric(values, "shap_values")
+    if not array.size:
+        raise ValueError("shap_values must be nonempty")
+    return array.astype(float, copy=False), names
+
+
+def _as_1d(values: ArrayLike, name: str, *, finite=True) -> np.ndarray:
     """Return a finite-shape 1D float array."""
-    arr = np.asarray(values, dtype=float)
-    if arr.ndim != 1:
+    arr = check.numeric(values, name) if finite else np.asarray(values)
+    arr = arr.astype(float, copy=False)
+    if arr.ndim != 1 or not arr.size:
         raise ValueError(f"{name} must be 1-dimensional; got shape {arr.shape}")
     return arr
 
 
 def _as_2d(values: ArrayLike, name: str) -> np.ndarray:
     """Return a 2D float array."""
-    arr = np.asarray(values, dtype=float)
-    if arr.ndim != 2:
+    arr = check.numeric(values, name).astype(float, copy=False)
+    if arr.ndim != 2 or not arr.size:
         raise ValueError(f"{name} must be 2-dimensional; got shape {arr.shape}")
     return arr
 
@@ -55,12 +93,7 @@ def _feature_names(feature_names: Optional[Sequence[Any]], n_features: int) -> L
     """Validate or create feature names."""
     if feature_names is None:
         return [f"Feature {i}" for i in range(n_features)]
-    names = [str(name) for name in feature_names]
-    if len(names) != n_features:
-        raise ValueError(
-            f"feature_names has length {len(names)} but expected {n_features}"
-        )
-    return names
+    return [str(name) for name in check.labels(feature_names, n_features)]
 
 
 def _resolve_feature_index(
@@ -76,7 +109,7 @@ def _resolve_feature_index(
             raise ValueError(f"{name}={feature!r} is not in feature_names")
         return names.index(feature)
 
-    if isinstance(feature, (int, np.integer)):
+    if isinstance(feature, (int, np.integer)) and not isinstance(feature, bool):
         idx = int(feature)
         if idx < 0:
             idx += n_features
@@ -89,8 +122,8 @@ def _resolve_feature_index(
 
 def _top_order(scores: np.ndarray, max_display: Optional[int]) -> np.ndarray:
     """Return stable descending order by absolute score."""
-    if max_display is not None and max_display <= 0:
-        raise ValueError("max_display must be positive")
+    if max_display is not None:
+        check.integer(max_display, "max_display")
     order = np.argsort(-np.abs(scores), kind="stable")
     if max_display is not None:
         order = order[: min(int(max_display), len(order))]
@@ -132,7 +165,7 @@ def _sanitize_se(se: Optional[ArrayLike], n_features: int) -> np.ndarray:
     if se is None:
         return np.zeros(n_features, dtype=float)
 
-    se_arr = _as_1d(se, "se_X")
+    se_arr = _as_1d(se, "se_X", finite=False)
     if se_arr.shape[0] != n_features:
         raise ValueError(f"se_X has length {se_arr.shape[0]} but expected {n_features}")
 
@@ -176,8 +209,7 @@ def _group_remaining(
     max_display: int,
 ) -> Tuple[np.ndarray, List[str], np.ndarray]:
     """Select top waterfall/force features and optionally group the remainder."""
-    if max_display <= 0:
-        raise ValueError("max_display must be positive")
+    check.integer(max_display, "max_display")
 
     n_features = values.shape[0]
     order = _top_order(values, None)
@@ -218,7 +250,8 @@ def summary_bar(
 
     Parameters
     ----------
-    phi_X : array-like of shape (n_features,)
+    phi_X : ExplanationResults or array-like of shape (n_features,)
+        Results supply X-space estimates, standard errors and labels.
         Global FDFI scores such as ``results.get_phi_X()`` or ``results.get_phi_Z()``.
         Bar lengths use ``abs(phi_X)`` so signed attribution summaries are also
         supported.
@@ -260,14 +293,18 @@ def summary_bar(
     ...     show=False,
     ... )
     """
+    feature_names = _plot_labels(phi_X, se_X, feature_names)
+    if isinstance(phi_X, ExplanationResults):
+        if se_X is None:
+            se_X = phi_X.get_se_X()
+        phi_X = phi_X.get_phi_X()
     phi = _as_1d(phi_X, "phi_X")
     names = _feature_names(feature_names, phi.shape[0])
     se = _sanitize_se(se_X, phi.shape[0])
     importance_df = _summary_dataframe(names, phi, se)
 
     if max_display is not None:
-        if max_display <= 0:
-            raise ValueError("max_display must be positive")
+        check.integer(max_display, "max_display")
         plot_df = importance_df.head(int(max_display)).copy()
     else:
         plot_df = importance_df
@@ -370,7 +407,7 @@ def summary_plot(
     >>> summary_plot(results.get_ueifs_X(), features=X_test, show=False)
     >>> summary_plot(results.get_phi_X(), se_X=results.get_se_X(), show=False)
     """
-    values = np.asarray(shap_values, dtype=float)
+    values, feature_names = _contributions(shap_values, features, feature_names)
     if values.ndim == 1:
         return summary_bar(
             values,
@@ -389,8 +426,7 @@ def summary_plot(
 
     n_samples, n_features = values.shape
     names = _feature_names(feature_names, n_features)
-    if max_display <= 0:
-        raise ValueError("max_display must be positive")
+    check.integer(max_display, "max_display")
 
     feature_values = None
     if features is not None:
@@ -501,6 +537,9 @@ def waterfall_plot(
     """
     Create a single-explanation waterfall plot.
 
+    With an ExplanationResults object or a matrix, pass ``row=i`` to select
+    one observation. A vector or labelled Series needs no row selector.
+
     Parameters
     ----------
     shap_values : array-like of shape (n_features,)
@@ -532,7 +571,29 @@ def waterfall_plot(
     --------
     >>> waterfall_plot(results.get_ueifs_X()[0], feature_names=feature_names, show=False)
     """
-    values = _as_1d(shap_values, "shap_values")
+    check.real(base_value, "base_value")
+    values, feature_names = _contributions(shap_values, features, feature_names)
+    if values.ndim == 2:
+        row = kwargs.pop("row", None)
+        check.integer(row, "row", 0, len(values) - 1)
+        # A Series selected with frame.iloc[row] carries the original row label.
+        if (
+            isinstance(shap_values, ExplanationResults)
+            and getattr(features, "name", None) is not None
+            and hasattr(features, "iloc")
+            and np.ndim(features) == 1
+        ):
+            index = shap_values.evaluation_index
+            if index is not None and not index[row : row + 1].isin([features.name])[0]:
+                raise ValueError(
+                    f"features row label must match the evaluation index at row {row}"
+                )
+        if features is not None and np.ndim(features) == 2:
+            if np.shape(features) != values.shape:
+                raise ValueError("features must match the contribution matrix shape")
+            features = np.asarray(features)[row]
+        values = values[row]
+    values = _as_1d(values, "shap_values")
     n_features = values.shape[0]
     names = _feature_names(feature_names, n_features)
 
@@ -654,7 +715,8 @@ def force_plot(
     --------
     >>> force_plot(0.0, results.get_ueifs_X()[0], feature_names=feature_names, show=False)
     """
-    values = np.asarray(shap_values, dtype=float)
+    values, feature_names = _contributions(shap_values, features, feature_names)
+    check.real(base_value, "base_value")
     if values.ndim == 2:
         values = np.nanmean(values, axis=0)
     elif values.ndim != 1:
@@ -797,7 +859,9 @@ def dependence_plot(
     >>> dependence_plot("age", results.get_ueifs_X(), X_test,
     ...                 feature_names=feature_names, show=False)
     """
-    values = _as_2d(shap_values, "shap_values")
+    values, feature_names = _contributions(shap_values, features, feature_names)
+    if values.ndim != 2:
+        raise ValueError("shap_values must be a 2D contribution matrix")
     feature_values = _as_2d(features, "features")
     if feature_values.shape != values.shape:
         raise ValueError(
@@ -904,7 +968,10 @@ def correlation_heatmap(
     --------
     >>> correlation_heatmap(X_background, feature_names, show=False)
     """
+    feature_names = _plot_labels(X_background, None, feature_names)
     X = _as_2d(X_background, "X_background")
+    if len(X) < 2:
+        raise ValueError("X_background requires at least 2 rows for correlations")
     n_samples, n_features = X.shape
     names = _feature_names(feature_names, n_features)
 
@@ -916,7 +983,9 @@ def correlation_heatmap(
             stacklevel=2,
         )
 
-    corr = np.corrcoef(X, rowvar=False)
+    # A constant feature has undefined correlations. Display those cells as zero.
+    with np.errstate(invalid="ignore", divide="ignore"):
+        corr = np.corrcoef(X, rowvar=False)
     corr = np.asarray(corr, dtype=float)
     if corr.ndim == 0:
         corr = np.array([[1.0]])
@@ -1037,8 +1106,7 @@ def confidence_interval_plot(
         )
     score = _as_1d(ci_results.get_score(), "ci_results.get_score()")
     lower, upper = ci_results.get_ci()
-    if max_display <= 0:
-        raise ValueError("max_display must be positive")
+    check.integer(max_display, "max_display")
 
     # -- Alternative hypothesis ------------------------------------------
     alternative = ci_results.settings["alternative"]
@@ -1048,13 +1116,18 @@ def confidence_interval_plot(
             f" got {alternative!r}"
         )
 
-    lower = _as_1d(lower, "ci_results.get_ci()[0]")
-    upper = _as_1d(upper, "ci_results.get_ci()[1]")
+    lower = _as_1d(lower, "ci_results.get_ci()[0]", finite=False)
+    upper = _as_1d(upper, "ci_results.get_ci()[1]", finite=False)
     n_features = score.shape[0]
     if lower.shape[0] != n_features or upper.shape[0] != n_features:
         raise ValueError("score, ci_lower, and ci_upper must have the same length")
 
-    if feature_names is None and ci_results._data.get("groups") is not None:
+    if np.isnan(lower).any() or np.isnan(upper).any() or (lower > upper).any():
+        raise ValueError("ci_lower and ci_upper must be ordered bounds without NaN")
+    if feature_names is None and (
+        ci_results._data.get("groups") is not None
+        or ci_results.feature_names is not None
+    ):
         names = _feature_names(ci_results.names, n_features)
     else:
         names = _feature_names(feature_names, n_features)
@@ -1254,6 +1327,10 @@ def diagnostics_plot(
     --------
     >>> diagnostics_plot(explainer.diagnostics, show=False)
     """
+    if not isinstance(diagnostics, Mapping):
+        raise TypeError("diagnostics must be a mapping, such as explainer.diagnostics")
+    if feature_names is None:
+        feature_names = diagnostics.get("latent_names")
     metric_keys = [
         ("latent_independence_median", "Median dCor", "latent_independence_label"),
         ("distribution_fidelity_mmd", "MMD", "distribution_fidelity_label"),
@@ -1269,6 +1346,8 @@ def diagnostics_plot(
             "'latent_independence_median' or 'distribution_fidelity_mmd'"
         )
 
+    for key, _, _ in available:
+        check.real(diagnostics[key], key)
     dcor = diagnostics.get("latent_independence_dcor")
     include_matrix = kwargs.get("include_matrix", ax is None and dcor is not None)
     if ax is None and include_matrix:

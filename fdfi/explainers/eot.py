@@ -10,6 +10,7 @@ import numpy as np
 from typing import Optional, Callable, Any, Tuple
 from scipy.spatial.distance import pdist
 from .base import Explainer
+from .. import _validation as check
 from ..losses import brier, squared_error
 from ..results import ExplanationResults
 
@@ -27,7 +28,8 @@ def gaussian_eot_scale(epsilon: float) -> float:
     The conditional variance ``1 - s^2`` is what makes the marginal of ``Z``
     equal to ``N(0, I)``.  ``epsilon = 0`` gives the identity map (``s = 1``).
     """
-    if epsilon <= 0:
+    check.real(epsilon, "epsilon", minimum=0)
+    if epsilon == 0:
         return 1.0
     return float((np.sqrt(epsilon ** 2 + 16.0) - epsilon) / 4.0)
 
@@ -52,8 +54,10 @@ class EOTExplainer(Explainer):
     model over draws from the backward conditional.  Counterfactuals replace
     ``Z_j`` by draws from its marginal and are scored by ``method``:
 
-    - ``'cpi'``: one half the average per-replicate loss difference.  The
-      baseline averages ``n_eta`` coupling draws.  For the squared error each
+    - ``'cpi'`` starts from half the average per-replicate loss difference.
+      With observed responses and squared or Brier loss it includes the
+      orthogonalizing term. The baseline averages ``n_eta`` coupling draws.
+      For squared or Brier loss with a noisy coupling, each
       replicate uses two draws, whose difference estimates its Monte Carlo
       variance, and the Monte Carlo bias is removed (see
       :meth:`Explainer._ueif_from_counterfactuals`); a feature costs
@@ -83,8 +87,8 @@ class EOTExplainer(Explainer):
     Parameters
     ----------
     model : callable
-        The model to explain.  Takes (n, d) array, returns (n,) predictions.
-    data : numpy.ndarray
+        A predictor returning one scalar per row of a matrix or frame.
+    data : numpy.ndarray or pandas.DataFrame
         Background data for whitening and resampling.  Shape (n, d).
     nsamples : int, default=50
         Number of counterfactual replicates per feature.
@@ -138,8 +142,13 @@ class EOTExplainer(Explainer):
         self.method = str(method).lower()
         if self.method not in ("cpi", "scpi"):
             raise ValueError(f"method must be 'cpi' or 'scpi', got {method!r}")
-        if n_eta < 2:
-            raise ValueError(f"n_eta must be at least 2, got {n_eta}")
+        check.integer(n_eta, "n_eta", 2)
+        check.integer(n_jobs, "n_jobs", -1)
+        if n_jobs == 0:
+            raise ValueError("n_jobs must be -1 or a positive integer, got 0")
+        check.real(epsilon, "epsilon", minimum=0)
+        check.boolean(auto_epsilon, "auto_epsilon")
+        check.sampling(nsamples, sampling_method)
         self.nsamples = nsamples
         self.epsilon = epsilon
         self.auto_epsilon = auto_epsilon
@@ -150,9 +159,9 @@ class EOTExplainer(Explainer):
         self.regularize = kwargs.get("regularize", 1e-6)
 
         # ── Gaussian whitening ───────────────────────────────────────────
-        self._whiten(data)
+        self._whiten(self.data)
         if self.auto_epsilon:
-            self.epsilon = self._auto_epsilon(data - self.mean)
+            self.epsilon = self._auto_epsilon(self.data - self.mean)
 
         # ── Gaussian EOT coupling ────────────────────────────────────────
         self.s_fwd = gaussian_eot_scale(self.epsilon)
@@ -161,7 +170,7 @@ class EOTExplainer(Explainer):
         self.W = self.s_fwd * self.L
 
         # ── Latent pool for resampling and diagnostics ───────────────────
-        self._set_pool(data)
+        self._set_pool(self.data)
         self._compute_diagnostics(report_title="EOTExplainer")
 
     def _set_pool(self, X: np.ndarray) -> None:
@@ -185,12 +194,12 @@ class EOTExplainer(Explainer):
         average (zero for a single draw or a deterministic coupling).
         """
         if self.sigma_fwd == 0:
-            out = np.asarray(self.model(Z @ self.L + self.mean), dtype=float)
+            out = np.asarray(self._predict(Z @ self.L + self.mean), dtype=float)
             return out, np.zeros_like(out)
         draws = np.empty((n_draws, Z.shape[0]))
         for k in range(n_draws):
             X_w = self.s_fwd * Z + self.sigma_fwd * rng.standard_normal(Z.shape)
-            draws[k] = np.asarray(self.model(X_w @ self.L + self.mean), dtype=float)
+            draws[k] = np.asarray(self._predict(X_w @ self.L + self.mean), dtype=float)
         mean = draws.mean(axis=0)
         if n_draws == 1:
             return mean, np.zeros_like(mean)
@@ -203,9 +212,9 @@ class EOTExplainer(Explainer):
 
         Parameters
         ----------
-        X : numpy.ndarray
+        X : numpy.ndarray or pandas.DataFrame
             Input data, shape (n_samples, n_features).
-        y : numpy.ndarray, optional
+        y : numpy.ndarray or pandas.Series, optional
             True outcomes. When omitted, use the label-free divergence form.
         **kwargs : dict
             Additional parameters for API compatibility.
@@ -314,12 +323,12 @@ class EOTExplainer(Explainer):
                     xi = draw.standard_normal(X_obs.shape)
                     X_k = X_obs + self.sigma_fwd * xi @ self.L
                 if coupled:
-                    y_pred = np.asarray(self.model(X_k), dtype=float)
+                    y_pred = np.asarray(self._predict(X_k), dtype=float)
                     y_pred = y_pred.reshape(B, n).mean(axis=0)
 
                 def predict(j: int, X_k: np.ndarray = X_k) -> np.ndarray:
                     X = X_k + np.outer(shift(j), self.W[j])
-                    return np.asarray(self.model(X), dtype=float).reshape(-1)
+                    return np.asarray(self._predict(X), dtype=float).reshape(-1)
 
                 for j, f in enumerate(pmap(predict, range(d))):
                     if k == 1 and rep_var is not None:

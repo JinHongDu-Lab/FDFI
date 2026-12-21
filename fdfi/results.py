@@ -9,6 +9,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from . import _validation as check
+
 
 def _require_pandas():
     try:
@@ -30,6 +32,8 @@ def _frozen_copy(data: Dict[str, Any]) -> Dict[str, Any]:
     """
     out = {}
     for key, value in data.items():
+        if key == "groups" and value is not None:
+            value = tuple(value)
         if isinstance(value, np.ndarray):
             value = value.copy()
             value.setflags(write=False)
@@ -108,8 +112,43 @@ class ExplanationResults(_ResultBase):
         n_folds: int = 1,
         no_ueifs_reason: Optional[str] = None,
         method: Optional[str] = None,
+        feature_names: Optional[Sequence] = None,
+        evaluation_index=None,
     ):
+        check.integer(n_folds, "n_folds")
+        if n is not None:
+            check.integer(n, "n")
+        if method is not None:
+            check.choice(method, "method", ("cpi", "scpi", "both"))
+        # Incomplete records remain printable for diagnostics.
+        values = data.get("phi_X")
+        if values is not None and (np.ndim(values) != 1 or not len(values)):
+            raise ValueError("phi_X must be a nonempty vector")
+        d = len(values) if values is not None else 0
+        for key, value in data.items():
+            if value is not None and key.startswith(("phi_", "std_", "se_", "ueifs_")):
+                shape = np.shape(value)
+                expected = (d,)
+                if key.startswith("ueifs_"):
+                    expected = (n if n is not None else (shape[0] if shape else 0), d)
+                if shape != expected:
+                    raise ValueError(f"{key} must have shape {expected}, got {shape}")
+        self.feature_names = check.labels(feature_names, d)
         self._data = _frozen_copy(data)
+        self._evaluation_index = None
+        if evaluation_index is not None:
+            contributions = data.get("ueifs_X")
+            if contributions is None:
+                raise ValueError("evaluation_index requires per-observation contributions")
+            pd = _require_pandas()
+            index = (
+                evaluation_index.copy(deep=True)
+                if isinstance(evaluation_index, pd.Index)
+                else pd.Index(evaluation_index, copy=True, tupleize_cols=False)
+            )
+            if len(index) != len(contributions):
+                raise ValueError("evaluation_index must have one label per contribution row")
+            self._evaluation_index = index
         self.explainer_name = explainer_name
         self.n = n
         #: Importance method of the fields: 'cpi', 'scpi', 'both' (CPI, and
@@ -120,6 +159,13 @@ class ExplanationResults(_ResultBase):
         self.n_folds = n_folds
         # Why the results hold no pseudo outcomes of each observation, if so.
         self._no_ueifs_reason = no_ueifs_reason
+
+    @property
+    def evaluation_index(self):
+        """Row labels in contribution order, or None for arrays or pooled estimates."""
+        if self._evaluation_index is not None:
+            return self._evaluation_index.copy(deep=True)
+        return None
 
     def _ueifs(self, key: str) -> np.ndarray:
         """Return the pseudo outcomes ``key``, explaining why when missing."""
@@ -221,9 +267,13 @@ class ExplanationResults(_ResultBase):
     def n_features(self) -> int:
         return len(self._data["phi_X"])
 
+    def _names(self, target):
+        if target == "Z":
+            return tuple(f"Z{i}" for i in range(self.n_features))
+        return self.feature_names
+
     def _check_target(self, target: str) -> str:
-        if target not in ("X", "Z"):
-            raise ValueError("target must be 'X' or 'Z'")
+        check.choice(target, "target", ("X", "Z"))
         return target
 
     def summary_frame(
@@ -241,13 +291,13 @@ class ExplanationResults(_ResultBase):
         phi = self._data[f"phi_{t}"]
         se = self._data[f"se_{t}"]
         std = self._data[f"std_{t}"]
-        if feature_names is None:
-            feature_names = list(range(len(phi)))
-        elif len(feature_names) != len(phi):
-            raise ValueError("feature_names must have one entry per feature")
+        check.boolean(sort, "sort")
+        feature_names = (
+            check.labels(feature_names, len(phi)) or self._names(t) or range(len(phi))
+        )
         df = pd.DataFrame(
             {"estimate": phi, "se": se, "std": std},
-            index=pd.Index(list(feature_names), name="feature"),
+            index=pd.Index(list(feature_names), name="feature", tupleize_cols=False),
         )
         if sort:
             df = df.sort_values("estimate", ascending=False)
@@ -353,6 +403,7 @@ class ExplanationResults(_ResultBase):
         from .inference import group_scores, wald_inference
 
         target = self._check_target(target)
+        check.boolean(threshold_null, "threshold_null")
         n = self.n or 0
         if n < 2:
             raise ValueError("conf_int() needs at least two explained observations.")
@@ -362,7 +413,13 @@ class ExplanationResults(_ResultBase):
             root_n = np.sqrt(ueifs.shape[0])
             if self.n_folds > 1:
                 root_n *= np.sqrt((self.n_folds - 1) / self.n_folds)
-            names, phi_hat, se_raw = group_scores(ueifs, groups, threshold_null, root_n)
+            names, phi_hat, se_raw = group_scores(
+                ueifs,
+                groups,
+                threshold_null,
+                root_n,
+                self._names(target) if self.feature_names is not None else None,
+            )
         else:
             names = None
             phi_hat = self._data[f"phi_{target}"]
@@ -383,6 +440,7 @@ class ExplanationResults(_ResultBase):
             margin_quantile=margin_quantile,
             alternative=alternative,
             target=target,
+            feature_names=self._names(target) if groups is None else None,
             verbose=verbose,
         )
         ci.settings["explainer"] = self.explainer_name
@@ -409,6 +467,8 @@ class ExplanationResults(_ResultBase):
             n=self.n,
             n_folds=self.n_folds,
             method="scpi",
+            feature_names=self.feature_names,
+            evaluation_index=self._evaluation_index,
         )
         return scpi.conf_int(*args, **kwargs)
 
@@ -436,7 +496,8 @@ class ExplanationResults(_ResultBase):
                 phi, se = self._data["phi_X"], self._data["se_X"]
                 for j in np.argsort(-phi, kind="stable")[:k]:
                     lines.append(
-                        f"    feature {j}: {phi[j]:.4f} (se {se[j]:.4f})"
+                        f"    feature {self.feature_names[j] if self.feature_names else j}: "
+                        f"{phi[j]:.4f} (se {se[j]:.4f})"
                     )
             lines.append(
                 "  Use .summary_frame() for the full table; .conf_int() for inference."
@@ -478,7 +539,32 @@ class ConfIntResults(_ResultBase):
         self,
         data: Dict[str, Any],
         settings: Optional[Dict[str, Any]] = None,
+        feature_names: Optional[Sequence] = None,
     ):
+        # Incomplete records remain printable for diagnostics.
+        values = data.get("score")
+        if values is not None and (np.ndim(values) != 1 or not len(values)):
+            raise ValueError("score must be a nonempty vector")
+        d = len(values) if values is not None else 0
+        for key in (
+            "se",
+            "ci_lower",
+            "ci_upper",
+            "ranking",
+            "reject_null",
+            "pvalue",
+            "pvalue_adj",
+            "zscore",
+            "groups",
+        ):
+            if data.get(key) is None:
+                continue
+            if key == "groups":
+                if isinstance(data[key], str) or len(data[key]) != d:
+                    raise ValueError(f"groups must contain one name per unit ({d})")
+            elif np.shape(data[key]) != (d,):
+                raise ValueError(f"{key} must contain one entry per unit ({d})")
+        self.feature_names = check.labels(feature_names, d)
         self._data = _frozen_copy(data)
         #: Settings of the inference with a single value.
         self.settings = dict(settings or {})
@@ -548,13 +634,13 @@ class ConfIntResults(_ResultBase):
 
     @property
     def names(self) -> list:
-        """Feature indices, or group names for group-level results."""
+        """Feature labels or indices, latent coordinates, or group names."""
         if self._data.get("groups") is not None:
             return list(self._data["groups"])
-        return list(range(len(self.get_score())))
+        return list(self.feature_names or range(len(self.get_score())))
 
     def significant(self) -> list:
-        """Names (feature indices or group names) of units with ``reject_null``."""
+        """Labels of units with ``reject_null``."""
         names = self.names
         return [names[i] for i in np.flatnonzero(np.asarray(self.get_reject_null()))]
 
@@ -565,9 +651,7 @@ class ConfIntResults(_ResultBase):
         ``settings["margin"]``.
         """
         pd = _require_pandas()
-        names = self.names if feature_names is None else list(feature_names)
-        if len(names) != len(self.get_score()):
-            raise ValueError("feature_names must have one entry per unit")
+        names = check.labels(feature_names, len(self.get_score())) or self.names
         lower, upper = self.get_ci()
         cols = {
             "estimate": self.get_score(),
@@ -582,7 +666,9 @@ class ConfIntResults(_ResultBase):
         cols["reject_null"] = self.get_reject_null()
         cols["ranking"] = self.get_ranking()
         label = "group" if self._data.get("groups") is not None else "feature"
-        return pd.DataFrame(cols, index=pd.Index(names, name=label))
+        return pd.DataFrame(
+            cols, index=pd.Index(names, name=label, tupleize_cols=False)
+        )
 
     def summary(self) -> "FeatureImportanceSummary":
         """Return these results as a formatted table.

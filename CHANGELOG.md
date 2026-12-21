@@ -80,6 +80,15 @@
   they stay accurate far in the tail instead of rounding to 0.
 
 ### Added
+- Numeric DataFrames and aligned response Series for OT, EOT, Flow and
+  Crossfitting. Feature names follow each result into tables, summaries and
+  plots. Bound predictors with ``feature_names_in_`` receive named
+  inputs. Set ``model_input="dataframe"`` for a name-dependent wrapper.
+- A runnable example in ``examples/held_out.py`` separates model training,
+  transformation fitting and evaluation, with and without responses.
+- Input checks for feature schemas, responses, predictions, settings, losses,
+  inference groups and plots. Reordered columns and misaligned response indices
+  now raise errors. Overlapping groups and one-sided intervals remain supported.
 - ``import fdfi`` makes ``fdfi.inference`` available.
 - ``fdfi.inference`` holds the Wald inference shared by explainers.
   ``fdfi.inference.conf_int(ueifs, ...)`` applies ``conf_int()`` to
@@ -87,6 +96,14 @@
   ``n_folds`` for the cross-fitted scale ``sqrt(n (K - 1) / K)``.
 
 ### Fixed
+- Check evaluation row labels before pairing contributions with feature
+  frames, including out-of-fold results with partial test coverage.
+- Reject missing or duplicate feature names, repeated positions within
+  a CV fold's training or test set, invalid Brier probabilities and
+  nonbinary zero-one labels. Preserve soft probability references for
+  Brier and log loss.
+- Avoid integer wraparound in regression losses and handle reversed
+  feature matrices when converting to PyTorch tensors.
 - ``FlowExplainer.set_flow()`` and ``fit_flow()`` no longer re-encode the
   data for diagnostics when ``compute_diagnostics=False``.
 - The flow Jacobian no longer triggers PyTorch's warning about converting a

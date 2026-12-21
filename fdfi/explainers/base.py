@@ -10,7 +10,8 @@ Inference (``conf_int()``) is a method of the
 import numpy as np
 from typing import Optional, Callable, Any, Tuple
 from ..utils import compute_latent_independence, compute_mmd
-from ..losses import brier, resolve_loss, squared_error
+from .. import _validation as check
+from ..losses import brier, log_loss, resolve_loss, squared_error, zero_one
 from ..results import ExplanationResults
 
 
@@ -27,13 +28,17 @@ class Explainer:
     Parameters
     ----------
     model : callable
-        The model to explain. Should be a function that takes a numpy array
-        and returns predictions.
-    data : numpy.ndarray, optional
+        A function returning one scalar prediction per row. See
+        ``model_input`` for the input format.
+    data : numpy.ndarray or pandas.DataFrame, optional
         Background data to use for explanations.
     **kwargs : dict
         Additional parameters for the explainer.  Notable keys:
 
+        - ``model_input`` defaults to ``"auto"``. Bound predictors with
+          ``feature_names_in_`` receive a DataFrame. Other callables receive
+          arrays. Set ``"dataframe"`` with named background data for a wrapper
+          that needs columns, or ``"array"`` for an array-only predictor.
         - ``loss`` (str or callable, default ``None`` → squared error): the loss
           ``L(y_true, y_pred)`` used to define importance.  String keys such as
           ``'l1'``, ``'huber'``, ``'pinball'``, ``'log_loss'``, ``'brier'`` are
@@ -52,7 +57,7 @@ class Explainer:
     Examples
     --------
     >>> import numpy as np
-    >>> from fdfi import Explainer
+    >>> from fdfi.explainers import Explainer
     >>> 
     >>> # Define a simple model
     >>> def model(x):
@@ -65,6 +70,7 @@ class Explainer:
     >>> # explanations = explainer(X_test)
     """
     
+    _accept_estimator = False
     
     def __init__(
         self,
@@ -73,8 +79,20 @@ class Explainer:
         **kwargs: Any
     ):
         """Initialize the Explainer."""
+        self._is_estimator = self._accept_estimator and all(
+            callable(getattr(model, attr, None)) for attr in ("fit", "predict")
+        )
+        if not callable(model) and not self._is_estimator:
+            hint = (
+                " or an estimator with fit and predict"
+                if self._accept_estimator
+                else ""
+            )
+            raise TypeError(f"model must be callable{hint}, got {type(model).__name__}")
         self.model = model
-        self.data = data
+        self.model_input = kwargs.get("model_input", "auto")
+        check.choice(self.model_input, "model_input", ("auto", "array", "dataframe"))
+        self._set_data(data)
         self.kwargs = kwargs
         # Number of observations of the last call, shown when printed; the
         # results of each call are held only by its ExplanationResults.
@@ -84,8 +102,10 @@ class Explainer:
         # which reduces the DFI score to the classic difference of L2 residuals.
         self.loss = kwargs.get("loss", None)
         self._loss = resolve_loss(self.loss)
+        self._binary = self._loss in (brier, log_loss, zero_one)
         self.diagnostics = None
         self.compute_diagnostics = kwargs.get("compute_diagnostics", True)
+        check.boolean(self.compute_diagnostics, "compute_diagnostics")
         self.diagnostics_subset_max_samples = kwargs.get(
             "diagnostics_subset_max_samples", 1000
         )
@@ -96,6 +116,17 @@ class Explainer:
             "distribution_fidelity_thresholds", (0.05, 0.15)
         )
 
+        if self.diagnostics_subset_max_samples is not None:
+            check.integer(
+                self.diagnostics_subset_max_samples, "diagnostics_subset_max_samples"
+            )
+        for key in (
+            "latent_independence_thresholds",
+            "distribution_fidelity_thresholds",
+        ):
+            limits = check.numeric(getattr(self, key), key)
+            if limits.shape != (2,) or not 0 <= limits[0] <= limits[1]:
+                raise ValueError(f"{key} must be two ordered nonnegative thresholds")
         fit_flow = kwargs.get("fit_flow", True)
         self.flow_engine = None
         if data is not None and fit_flow:
@@ -106,26 +137,79 @@ class Explainer:
                     "Flow matching requires torch; install it or pass fit_flow=False."
                 ) from exc
             self.flow_engine = FlowMatchingModel(
-                X=data,
-                dim=data.shape[1],
-                device=kwargs.get("device")
+                X=self.data, dim=self.data.shape[1], device=kwargs.get("device")
             )
             print("Training flow model for disentanglement...")
             self.flow_engine.fit(num_steps=kwargs.get("num_steps", 5000))
 
     # ------------------------------------------------------------------
-    # Gaussian geometry (OTExplainer, EOTExplainer)
+    # Background schema, evaluation and model predictions
     # ------------------------------------------------------------------
+    def _set_data(self, data):
+        """Capture the schema once, independently of any subsequent evaluation."""
+        owner = getattr(self.model, "__self__", None)
+        fitted = getattr(owner, "feature_names_in_", None)
+        names = check.columns(data, "data")
+        width = getattr(owner, "n_features_in_", None)
+        if fitted is not None:
+            check.check_columns(names, tuple(fitted), "data")
+            width = len(fitted)
+            if names is None:
+                names = tuple(fitted)
+        self._named_input = self.model_input == "dataframe" or (
+            self.model_input == "auto" and fitted is not None
+        )
+        if self._named_input and names is None and data is not None:
+            raise ValueError(
+                "model_input='dataframe' requires named background columns"
+            )
+        self.data = None if data is None else check.matrix(data, "data", width=width)
+        if hasattr(data, "columns"):
+            # A frame can share its buffers with np.asarray. A fitted reference
+            # must not change when a caller edits the original frame in place.
+            self.data = self.data.copy()
+        self.feature_names = names
+
+    def _evaluation(self, X, y):
+        names = check.columns(X)
+        width = self.data.shape[1] if self.data is not None else None
+        values = check.matrix(X, "X", width=width)
+        check.check_columns(names, self.feature_names)
+        response = check.response(y, X, len(values), self._binary)
+        return values, response, self.feature_names or names
+
+    def _predict(self, X):
+        """Use the same model input contract for original and perturbed rows."""
+        data = check.named_matrix(X, self.feature_names) if self._named_input else X
+        pred = check.numeric(self.model(data), "model predictions")
+        if pred.shape == (len(X), 1):
+            pred = pred[:, 0]
+        if pred.shape != (len(X),):
+            raise ValueError(
+                f"model must return one scalar prediction per row, expected "
+                f"({len(X)},) or ({len(X)}, 1), got {pred.shape}"
+            )
+        if self._binary and ((pred < 0) | (pred > 1)).any():
+            raise ValueError(
+                "model predictions must be probabilities in [0, 1] for this loss"
+            )
+        return pred
+
     def _whiten(self, data: np.ndarray) -> None:
         """Fit the Gaussian whitening of ``data``: ``mean``, ``cov``,
         ``L = cov^{1/2}`` and ``L_inv``, with the eigenvalues of ``cov`` clipped
         below at ``regularize``."""
+        check.real(self.regularize, "regularize", minimum=0)
+        if data is None or len(data) < 2:
+            raise ValueError("data needs at least 2 background rows for whitening")
         self.mean = np.mean(data, axis=0, keepdims=True)
         # atleast_2d: np.cov returns a 0-d array when d = 1.
         cov = np.atleast_2d(np.cov(data, rowvar=False, ddof=0))
         self.cov = (cov + cov.T) / 2
         eigenvals, eigenvecs = np.linalg.eigh(self.cov)
         eigenvals = np.maximum(eigenvals, self.regularize)
+        if np.any(eigenvals <= 0):
+            raise ValueError("data has singular covariance. Use positive regularize.")
         self.L = (eigenvecs * eigenvals ** 0.5) @ eigenvecs.T
         self.L_inv = (eigenvecs * eigenvals ** -0.5) @ eigenvecs.T
 
@@ -133,6 +217,7 @@ class Explainer:
         """Store ``random_state`` (``None`` means 0) and the seed sequence from
         which :meth:`_call_key` spawns each call's Monte Carlo streams."""
         self.random_state = 0 if random_state is None else random_state
+        check.integer(self.random_state, "random_state", 0)
         self._seeds = np.random.SeedSequence(self.random_state)
 
     def _call_key(self) -> int:
@@ -180,14 +265,20 @@ class Explainer:
 
     def _explain(self, X: np.ndarray, y: Optional[np.ndarray]) -> ExplanationResults:
         """Shared ``__call__``: aggregate the per-sample UEIFs of ``X``."""
+        index = X.index if hasattr(X, "columns") else None
+        X, y, names = self._evaluation(X, y)
         ueifs_X, ueifs_Z = self._ueifs(X, y)
         results = self._moments(ueifs_X, ueifs_Z)
         results.update(ueifs_X=ueifs_X, ueifs_Z=ueifs_Z)
         n = X.shape[0]
         self._last_n = n
         return ExplanationResults(
-            results, explainer_name=type(self).__name__, n=n,
+            results,
+            explainer_name=type(self).__name__,
+            n=n,
             method=getattr(self, "method", None),
+            feature_names=names,
+            evaluation_index=index,
         )
 
     # ------------------------------------------------------------------
@@ -330,11 +421,19 @@ class Explainer:
         ndarray of shape (n,)
             Per-sample uncentered EIF for the feature.
         """
-        loss = self._loss
+        def loss(ref, pred):
+            values = check.numeric(self._loss(ref, pred), "loss output")
+            if values.shape != pred.shape:
+                raise ValueError(
+                    f"loss must return per-sample values of shape {pred.shape}, "
+                    f"got {values.shape}"
+                )
+            return values
+
         method = (method or "cpi").lower()
         if method not in ("cpi", "scpi"):
             raise ValueError(f"method must be 'cpi' or 'scpi', got {method!r}")
-        squared = loss in (squared_error, brier)
+        squared = self._loss in (squared_error, brier)
 
         if y_true is None:
             # Label-free: reference is the model's own prediction; subtract the
@@ -447,17 +546,12 @@ class Explainer:
         if X_orig is None or Z_full is None:
             return None
 
-        X_arr = np.asarray(X_orig)
-        Z_arr = np.asarray(Z_full)
-        if X_arr.ndim != 2 or Z_arr.ndim != 2:
-            raise ValueError("X_orig and Z_full must both be 2D arrays.")
-
-        n = min(X_arr.shape[0], Z_arr.shape[0])
-        if n == 0:
-            return None
-        X_use = X_arr[:n]
-        Z_use = Z_arr[:n]
-
+        X_arr = check.matrix(X_orig, "X_orig")
+        Z_arr = check.matrix(Z_full, "Z_full")
+        if X_arr.shape != Z_arr.shape:
+            raise ValueError("X_orig and Z_full must have the same shape")
+        n = len(X_arr)
+        X_use, Z_use = X_arr, Z_arr
         subset_size = None
         if (
             self.diagnostics_subset_max_samples is not None
@@ -483,6 +577,7 @@ class Explainer:
         )
 
         self.diagnostics = {
+            "latent_names": tuple(f"Z{i}" for i in range(Z_use.shape[1])),
             "latent_independence_dcor": dcor_matrix,
             "latent_independence_median": float(median_dcor),
             "distribution_fidelity_mmd": float(mmd_score),
@@ -579,7 +674,7 @@ class Explainer:
         
         Parameters
         ----------
-        X : numpy.ndarray
+        X : numpy.ndarray or pandas.DataFrame
             Input data to explain. Shape (n_samples, n_features).
         **kwargs : dict
             Additional parameters for explanation.
@@ -611,7 +706,7 @@ class Explainer:
         
         Parameters
         ----------
-        X : numpy.ndarray
+        X : numpy.ndarray or pandas.DataFrame
             Input data to explain.
         **kwargs : dict
             Additional parameters.

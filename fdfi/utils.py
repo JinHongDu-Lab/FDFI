@@ -7,6 +7,7 @@ This module provides helper functions used across the package.
 import numpy as np
 from dataclasses import dataclass, field
 from scipy import stats
+from . import _validation as check
 from typing import Optional, Union, Any, Tuple
 
 
@@ -68,15 +69,20 @@ def sample_background(
     numpy.ndarray
         Sampled background data.
     """
+    check.integer(n_samples, "n_samples")
+    if not hasattr(data, "iloc"):
+        data = np.asarray(data)
+    check.matrix(data, "data")
     if random_state is not None:
+        check.integer(random_state, "random_state", 0, 2**32 - 1)
         np.random.seed(random_state)
     
-    n_available = data.shape[0]
+    n_available = len(data)
     if n_samples >= n_available:
         return data.copy()
     
     indices = np.random.choice(n_available, size=n_samples, replace=False)
-    return data[indices]
+    return data.iloc[indices] if hasattr(data, "iloc") else np.asarray(data)[indices]
 
 
 def get_feature_names(
@@ -98,17 +104,22 @@ def get_feature_names(
     list
         Feature names.
     """
+    columns = check.columns(data, "data")
     data = validate_input(data)
     n_features = data.shape[1] if data.ndim > 1 else 1
     
     if feature_names is not None:
+        if not hasattr(feature_names, "__len__"):
+            raise ValueError("feature_names must be a sequence of labels")
         if len(feature_names) != n_features:
             raise ValueError(
                 f"Number of feature names ({len(feature_names)}) does not "
                 f"match number of features ({n_features})"
             )
-        return feature_names
+        return list(check.labels(feature_names, n_features))
     
+    if columns is not None:
+        return list(columns)
     return [f"Feature {i}" for i in range(n_features)]
 
 
@@ -136,6 +147,7 @@ def convert_to_link(
     ValueError
         If link function is not recognized.
     """
+    predictions = check.numeric(predictions, "predictions")
     if link == "identity":
         return predictions
     elif link == "logit":
@@ -176,6 +188,12 @@ def check_additivity(
     float
         Maximum absolute difference.
     """
+    shap_values = check.matrix(shap_values, "shap_values")
+    predictions = check.numeric(predictions, "predictions")
+    if predictions.shape != (len(shap_values),):
+        raise ValueError("predictions must have one value per row of shap_values")
+    check.real(base_value, "base_value")
+    check.real(tol, "tol", minimum=0)
     predicted_from_shap = base_value + shap_values.sum(axis=1)
     diff = np.abs(predicted_from_shap - predictions)
     max_diff = np.max(diff)
@@ -255,7 +273,9 @@ class TwoComponentMixture:
         self : TwoComponentMixture
             The fitted instance (enables method chaining).
         """
-        x = np.asarray(x).flatten()
+        x = check.numeric(x, "x").flatten()
+        if not x.size:
+            raise ValueError("x must contain at least one value")
 
         if len(x) < self.min_samples:
             self._fit_robust(x)
@@ -340,6 +360,8 @@ class TwoComponentMixture:
         if self.means_ is None:
             raise ValueError("Call fit() first.")
 
+        check.probability(q, "q")
+        check.choice(component, "component", ("larger", "smaller"))
         idx = np.argmax(self.means_) if component == "larger" else np.argmin(self.means_)
         return float(self.means_[idx] + stats.norm.ppf(q) * self.stds_[idx])
 
@@ -431,13 +453,18 @@ def detect_feature_types(
         If ``feature_types`` is provided but its length does not match the
         number of features.
     """
+    X = check.matrix(X, "X")
+    check.integer(categorical_threshold, "categorical_threshold", 0)
     n, d = X.shape
 
     if feature_types is not None:
         types = np.array(feature_types)
-        if len(types) != d:
+        if (
+            types.shape != (d,)
+            or not np.isin(types, ["binary", "categorical", "continuous"]).all()
+        ):
             raise ValueError(
-                f"feature_types length {len(types)} != number of features {d}"
+                f"feature_types must contain {d} binary, categorical or continuous labels"
             )
     else:
         types = np.empty(d, dtype=object)
@@ -512,12 +539,39 @@ def gower_cost_matrix(
     C : np.ndarray of shape (n, m)
         Pairwise Gower distance matrix.  Values are in ``[0, 1]``.
     """
+    X, Z = np.asarray(X), np.asarray(Z)
+    if (
+        X.ndim != 2
+        or Z.ndim != 2
+        or not X.size
+        or not Z.size
+        or X.shape[1] != Z.shape[1]
+    ):
+        raise ValueError(
+            "X and Z must be nonempty matrices with the same number of features"
+        )
     n, d = X.shape
     m = Z.shape[0]
+    feature_ranges = check.numeric(feature_ranges, "feature_ranges")
+    if np.shape(feature_types) != (d,) or feature_ranges.shape != (d,):
+        raise ValueError("feature_types and feature_ranges need one entry per feature")
+    for kind, span in zip(feature_types, feature_ranges):
+        check.choice(kind, "feature_types", ("binary", "categorical", "continuous"))
+        if kind == "continuous" and span <= 0:
+            raise ValueError("feature_ranges must be positive for continuous features")
 
     if feature_weights is None:
         feature_weights = np.ones(d) / d
     else:
+        feature_weights = check.numeric(feature_weights, "feature_weights")
+        if (
+            feature_weights.shape != (d,)
+            or (feature_weights < 0).any()
+            or not feature_weights.sum() > 0
+        ):
+            raise ValueError(
+                f"feature_weights must have {d} nonnegative entries with positive sum"
+            )
         feature_weights = feature_weights / feature_weights.sum()
 
     C = np.zeros((n, m))
@@ -552,12 +606,10 @@ def compute_latent_independence(Z: np.ndarray, subset_size: Optional[int] = None
     median_dcor : float
         Median of off-diagonal entries as a single independence score.
     """
-    if Z.ndim != 2:
-        raise ValueError(f"Z must be 2D, got shape {Z.shape}")
-
+    Z = check.matrix(Z, "Z")
+    if subset_size is not None:
+        check.integer(subset_size, "subset_size")
     n, d = Z.shape
-    if d == 0:
-        raise ValueError("Z must have at least one latent dimension")
     if d == 1:
         return np.ones((1, 1), dtype=float), 0.0
 
@@ -624,13 +676,14 @@ def compute_mmd(
     float
         Non-negative MMD score.
     """
-    if X_real.ndim != 2 or X_generated.ndim != 2:
-        raise ValueError("Both X_real and X_generated must be 2D arrays")
-
-    if X_real.shape[1] != X_generated.shape[1]:
-        raise ValueError("Feature dimensions must match")
-    if sigma <= 0:
-        raise ValueError("sigma must be positive")
+    check.check_columns(
+        check.columns(X_generated), check.columns(X_real), "X_generated"
+    )
+    X_real = check.matrix(X_real, "X_real")
+    X_generated = check.matrix(X_generated, "X_generated", width=X_real.shape[1])
+    check.real(sigma, "sigma", positive=True)
+    if subset_size is not None:
+        check.integer(subset_size, "subset_size")
 
     n_real, n_gen = X_real.shape[0], X_generated.shape[0]
 

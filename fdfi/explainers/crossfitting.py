@@ -5,6 +5,7 @@ Cross-fitted DFI explainer for valid inference at small sample sizes.
 import numpy as np
 from typing import Optional, Union, Callable, Any
 from .base import Explainer
+from .. import _validation as check
 from ..results import ExplanationResults
 from .ot import OTExplainer
 
@@ -51,9 +52,9 @@ class Crossfitting(Explainer):
 
     Parameters
     ----------
-    model : callable
-        The model to explain.  Takes (n, d) array, returns (n,) predictions.
-    data : numpy.ndarray
+    model : callable or estimator
+        A fixed prediction function or an estimator fitted on each training fold.
+    data : numpy.ndarray or pandas.DataFrame
         Full dataset.  Shape (n, d).
     explainer_class : type, default=OTExplainer
         The explainer class to instantiate per split.  Must be a subclass
@@ -88,6 +89,8 @@ class Crossfitting(Explainer):
         ``(train_idx, test_idx)`` for each split.
     """
 
+    _accept_estimator = True
+
     def _repr_lines(self) -> list:
         lines = super()._repr_lines()
         n_folds = getattr(getattr(self, "cv_", None), "n_splits", "?")
@@ -112,8 +115,24 @@ class Crossfitting(Explainer):
         # so it doesn't conflict with the hardcoded fit_flow=False below.
         kwargs.pop("fit_flow", None)
         super().__init__(model, data, fit_flow=False, **kwargs)
+        if self.data is None:
+            raise ValueError("data is required for Crossfitting")
+        if not isinstance(explainer_class, type) or not issubclass(
+            explainer_class, Explainer
+        ):
+            raise TypeError("explainer_class must be an Explainer subclass")
+        if random_state is not None:
+            check.integer(random_state, "random_state", 0)
+        if cv_kwargs is not None and not isinstance(cv_kwargs, dict):
+            raise TypeError("cv_kwargs must be a dictionary")
+        self._data_index = data.index.copy(deep=True) if hasattr(data, "columns") else None
         self.explainer_class = explainer_class
-        self.y = np.asarray(y) if y is not None else None
+        self.y = check.response(y, data, len(self.data), self._binary)
+        for key, value in [("groups", groups), *(cv_kwargs or {}).items()]:
+            if key in ("groups", "y") and value is not None:
+                if np.shape(value) != (len(self.data),):
+                    raise ValueError(f"{key} must have one entry per row of data")
+                check.check_index(data, value, key)
         self.groups = np.asarray(groups) if groups is not None else None
         # cv_kwargs: extra keyword arguments forwarded to cv.split().
         # Overrides the defaults (y=self.y, groups=self.groups).
@@ -133,11 +152,14 @@ class Crossfitting(Explainer):
 
     def _resolve_cv(self, cv: Union[int, Any]) -> Any:
         """Resolve *cv* parameter to a scikit-learn splitter instance."""
-        if isinstance(cv, int):
+        if isinstance(cv, (int, np.integer)):
+            check.integer(cv, "cv", 2, len(self.data))
+            if self.random_state is not None:
+                check.integer(self.random_state, "random_state", 0, 2**32 - 1)
             from sklearn.model_selection import KFold
             return KFold(n_splits=cv, shuffle=True, random_state=self.random_state)
         # Accept any object with a .split() method
-        if not hasattr(cv, "split"):
+        if not callable(getattr(cv, "split", None)):
             raise TypeError(
                 f"cv must be an int or an object with a .split() method, "
                 f"got {type(cv)}"
@@ -164,11 +186,10 @@ class Crossfitting(Explainer):
 
         Parameters
         ----------
-        X : numpy.ndarray or None
-            If None, cross-fit on ``self.data`` (recommended for valid
-            inference).  If provided, shape (m, d), ensemble-predict on
-            new data.
-        y : numpy.ndarray, optional
+        X : numpy.ndarray, pandas.DataFrame or None
+            If None, cross-fit on ``self.data``. Otherwise, average the fold
+            estimates on new observations of shape (m, d).
+        y : numpy.ndarray or pandas.Series, optional
             Outcomes for new data ``X``, shape (m,), used by the loss as in
             the wrapped explainer. Cross-fitting uses the ``y`` given at
             construction.
@@ -193,6 +214,34 @@ class Crossfitting(Explainer):
     # Internal: cross-fit on self.data
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _fold_indices(train, test, n):
+        parts = []
+        for part, values in (("training", train), ("test", test)):
+            idx = np.asarray(values)
+            if idx.dtype.kind == "b" and idx.shape == (n,):
+                idx = np.flatnonzero(idx)
+            if (
+                idx.ndim != 1
+                or not idx.size
+                or idx.dtype.kind not in "iu"
+                or idx.min() < 0
+                or idx.max() >= n
+            ):
+                raise ValueError(
+                    f"cv.split() must yield nonempty row indices in [0, {n})"
+                )
+            if np.unique(idx).size != idx.size:
+                raise ValueError(
+                    f"cv.split() returned duplicate {part} row indices within a fold"
+                )
+            parts.append(idx)
+        if np.intersect1d(*parts).size:
+            raise ValueError(
+                "cv.split() training and test rows must be disjoint within a fold"
+            )
+        return parts
+
     def _crossfit(self) -> ExplanationResults:
         """Cross-fit and return ExplanationResults with get_*() accessors.
 
@@ -207,7 +256,8 @@ class Crossfitting(Explainer):
 
         # Detect whether the model is a sklearn-style estimator that should
         # be cloned and refitted per fold (true cross-fitting of the predictor).
-        _is_estimator = hasattr(self.model, "fit") and hasattr(self.model, "predict")
+        named = self.feature_names if self.model_input != "array" else None
+        background = check.named_matrix(self.data, self.feature_names)
 
         # Collect per-sample UEIFs; support overlapping test sets
         ueif_counts = np.zeros(n, dtype=int)
@@ -220,9 +270,10 @@ class Crossfitting(Explainer):
         # seed would give rows in different folds identical draws.
         seeds = np.random.SeedSequence(self.random_state)
         for train_idx, test_idx in self.cv_.split(self.data, **_split_kw):
+            train_idx, test_idx = self._fold_indices(train_idx, test_idx, n)
             self.fold_indices.append((train_idx, test_idx))
 
-            if _is_estimator:
+            if self._is_estimator:
                 from sklearn.base import clone
                 if self.y is None:
                     raise ValueError(
@@ -230,7 +281,9 @@ class Crossfitting(Explainer):
                         "sklearn estimator so it can be refitted per fold."
                     )
                 fold_clf = clone(self.model)
-                fold_clf.fit(self.data[train_idx], self.y[train_idx])
+                fold_clf.fit(
+                    check.named_matrix(self.data[train_idx], named), self.y[train_idx]
+                )
                 if hasattr(fold_clf, "predict_proba") and hasattr(fold_clf, "classes_"):
                     if len(fold_clf.classes_) == 2:
                         fold_model = lambda X_, clf=fold_clf: clf.predict_proba(X_)[:, 1]
@@ -248,9 +301,11 @@ class Crossfitting(Explainer):
             # samples is immediately replaced by the training fold's below.
             fold_kwargs = {"compute_diagnostics": False}
             fold_kwargs.update(self.cf_kwargs)
+            if self._is_estimator and named is not None:
+                fold_kwargs["model_input"] = "dataframe"
             fold_exp = self.explainer_class(
                 model=fold_model,
-                data=self.data,
+                data=background,
                 random_state=int(seeds.spawn(1)[0].generate_state(1)[0]),
                 **fold_kwargs,
             )
@@ -269,6 +324,8 @@ class Crossfitting(Explainer):
                 ueif_counts[global_i] += 1
 
         # Average for samples that appeared in multiple test sets
+        if not self.fold_explainers:
+            raise ValueError("cv.split() yielded no folds")
         seen = ueif_counts > 0
         ueifs_X_accum[seen] /= ueif_counts[seen, None]
         ueifs_Z_accum[seen] /= ueif_counts[seen, None]
@@ -312,8 +369,14 @@ class Crossfitting(Explainer):
         self._last_n = n_eff
         # conf_int(groups=...) uses the same sqrt(n (K-1)/K) scale.
         return ExplanationResults(
-            results, explainer_name=type(self).__name__, n=n_eff, n_folds=n_folds,
+            results,
+            explainer_name=type(self).__name__,
+            n=n_eff,
+            n_folds=n_folds,
+            # The accumulator is in input order, including each held-out row once.
+            evaluation_index=self._data_index[seen] if self._data_index is not None else None,
             method=self._fold_method(),
+            feature_names=self.feature_names,
         )
 
     # ------------------------------------------------------------------
@@ -330,6 +393,7 @@ class Crossfitting(Explainer):
         ExplanationResults
             Importance and uncertainty on the new data.
         """
+        X, y, names = self._evaluation(X, y)
         if not self.fold_explainers:
             # No fold explainers yet — run cross-fitting first
             self._crossfit()
@@ -368,8 +432,12 @@ class Crossfitting(Explainer):
         }
         self._last_n = n
         return ExplanationResults(
-            results, explainer_name=type(self).__name__, n=n, n_folds=K,
+            results,
+            explainer_name=type(self).__name__,
+            n=n,
+            n_folds=K,
             no_ueifs_reason=_NO_UEIFS_NEW_DATA.format(K=K),
+            feature_names=names,
             method=self._fold_method(),
         )
 

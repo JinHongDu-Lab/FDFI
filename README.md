@@ -52,6 +52,41 @@ pip install -e ".[dev]"
 pip install -e ".[flow]"
 ```
 
+## Named inputs and held-out evaluation
+
+The development version accepts numeric pandas DataFrames and a response Series.
+Use predictor training rows to fit the model, a background sample to fit the
+transformation and evaluation rows to measure importance on unseen observations.
+The samples can differ in size. Keeping the reference fixed makes it possible
+to compare cohorts. A split alone does not guarantee valid inference.
+
+```python
+# After fitting rf on X_train and y_train
+from fdfi.explainers import OTExplainer
+from fdfi.plots import summary_bar
+
+explainer = OTExplainer(rf.predict, data=X_background, nsamples=20, random_state=0)
+results = explainer(X_eval, y=y_eval)
+ci = results.conf_int()
+print(ci.summary())
+print(ci.summary().table.to_csv())
+summary_bar(results, show=False)
+```
+
+Use unique, nonmissing column names in the same order and matching response
+indices. When plotting a result with its evaluation frame, keep the row
+labels in the original order. Cross-fitted contributions use the rows
+actually tested, each once, in input order.
+Arrays are positional. A bound predictor with `feature_names_in_` receives
+named frames. For a custom wrapper that needs columns, use a named background
+and `model_input="dataframe"`. Other callables receive arrays by default.
+
+The [complete example](examples/held_out.py) creates the data, fits the model
+and runs both response-aware and label-free explanations. From the installed
+checkout, run `python examples/held_out.py` for OT and EOT, or add `--flow` with
+the flow extra installed. See the [input guide](docs/user_guide/named_inputs.rst)
+for sampling, validation and group rules.
+
 ## Quick Start
 
 ```python
@@ -129,7 +164,7 @@ summary_plot(results.get_ueifs_X(), features=X_test, feature_names=feature_names
 
 # Inference and quality checks
 confidence_interval_plot(ci, feature_names=feature_names, show=False)
-diagnostics_plot(explainer.diagnostics, feature_names=feature_names, show=False)
+diagnostics_plot(explainer.diagnostics, show=False)  # latent coordinates
 ```
 
 ### Confidence-interval defaults

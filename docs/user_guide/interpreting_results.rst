@@ -131,7 +131,7 @@ Both spaces answer different questions:
 ----
 
 The ``conf_int()`` Object
-------------------------
+--------------------------
 
 :meth:`~fdfi.results.ExplanationResults.conf_int` returns a ``ConfIntResults`` with the
 following getters (arrays have length ``d`` for feature-level output, or length
@@ -183,10 +183,10 @@ following getters (arrays have length ``d`` for feature-level output, or length
      - Multiple-testing-adjusted p-value.  Returns None unless
        ``multitest_method`` was specified (e.g. ``'fdr_bh'``).
 
-``ci.names`` lists the feature indices, or the group names when ``groups=`` was
-passed to ``conf_int()``; ``ci.significant()`` the names of the significant
-units; and ``ci.summary_frame()`` and ``ci.summary()`` give all results as a pandas
-data frame and as a formatted table.
+``ci.names`` lists the feature labels (indices for unnamed arrays), latent
+coordinates or group names. ``ci.significant()`` lists the significant units.
+Use ``ci.summary_frame()`` for a pandas table and ``ci.summary()`` for a
+formatted report. See :doc:`named_inputs` for an example.
 
 The settings with a single value are in the dictionary ``ci.settings``:
 

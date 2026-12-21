@@ -12,6 +12,16 @@ cross-fitted inference.  All three are model-agnostic: they wrap any callable
 ``f(X) -> y``, so they apply equally to tree ensembles, linear models, and
 arbitrary black boxes.
 
+Input contract
+--------------
+
+``data`` and evaluation ``X`` accept numeric arrays and pandas DataFrames.
+Their widths must agree. Named columns must match in order. For a Series
+response, match the frame's index. Each result captures its own feature
+names. The ``model_input`` keyword takes ``"auto"`` (default), ``"array"`` or
+``"dataframe"``. See :doc:`../user_guide/named_inputs` for prediction input
+selection, validation and the three-sample example.
+
 Shared Methods
 --------------
 
@@ -77,7 +87,7 @@ without a suffix are CPI, and the SCPI fields have the suffix ``_scpi``
    rb.conf_int(alternative="greater")                   # CPI
    rb.conf_int_scpi(alternative="greater")              # SCPI
 
-``ci.names`` lists the feature indices or group names. ``ci.settings`` holds
+``ci.names`` lists original labels (or indices), latent coordinates or group names. ``ci.settings`` holds
 the settings with a single value: ``explainer``, ``method``, ``target``,
 ``alpha``, ``alternative``, ``multitest_method``, ``margin``,
 ``margin_method`` (the rule that set the margin), ``margin_quantile``,
@@ -85,7 +95,7 @@ the settings with a single value: ``explainer``, ``method``, ``target``,
 ``threshold_null`` (``None`` without ``groups``). ``ci.get_pvalue_adj()``
 returns ``None`` without multiple testing. Other getters raise ``KeyError``
 for unavailable fields.
-Calling ``summary_frame()`` requires pandas, imported only when this method is used.
+Calling ``summary_frame()`` requires pandas. Export CSV with ``ci.summary().table.to_csv()``.
 
 .. autoclass:: fdfi.results.ExplanationResults
    :members:
@@ -116,7 +126,9 @@ Passing true labels ``y`` at call time (``explainer(X_test, y=y_test)``) uses th
 loss-difference (DFI) form. If ``y`` is omitted, a label-free form referencing the
 model's own prediction is used (prediction shift for regression losses; a Bregman
 divergence such as KL for proper scoring rules). Non-proper losses like
-``'zero_one'`` should be used with ``y``.
+``'zero_one'`` should be used with ``y``. Both Brier and log loss accept
+soft probability references for label-free divergence. The direct
+``zero_one`` function requires binary labels and thresholds finite scores.
 
 .. code-block:: python
 
