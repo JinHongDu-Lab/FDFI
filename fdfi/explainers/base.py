@@ -265,6 +265,7 @@ class Explainer:
 
     def _explain(self, X: np.ndarray, y: Optional[np.ndarray]) -> ExplanationResults:
         """Shared ``__call__``: aggregate the per-sample UEIFs of ``X``."""
+        index = X.index if hasattr(X, "columns") else None
         X, y, names = self._evaluation(X, y)
         ueifs_X, ueifs_Z = self._ueifs(X, y)
         results = self._moments(ueifs_X, ueifs_Z)
@@ -277,6 +278,7 @@ class Explainer:
             n=n,
             method=getattr(self, "method", None),
             feature_names=names,
+            evaluation_index=index,
         )
 
     # ------------------------------------------------------------------

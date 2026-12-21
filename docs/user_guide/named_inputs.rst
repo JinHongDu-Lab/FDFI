@@ -11,10 +11,13 @@ which observations contribute to the reported importance. Only the features
 must match. The three sample sizes can differ.
 
 The example below uses 150 training, 90 background and 60 evaluation rows.
-It measures the behavior of a fitted predictor on unseen observations and
-keeps the reference sample fixed. The same explainer can then compare cohorts
-without refitting the map. Omitting ``y`` measures changes in predictions.
-With ``y``, the loss uses the evaluation responses. The two calls draw fresh
+It estimates feature importance for the fitted predictor on unseen
+observations while keeping the reference sample fixed. The same explainer
+can then compare cohorts without refitting the map. Omitting ``y`` measures changes in predictions.
+With ``y``, the score uses the evaluation responses. For squared error and
+Brier loss, response-aware CPI includes an orthogonalizing term. With a
+noisy EOT coupling, CPI also corrects for Monte Carlo variance in these
+losses. See :doc:`concepts` for the definitions. The two calls draw fresh
 Monte Carlo samples.
 
 .. literalinclude:: ../../examples/held_out.py
@@ -37,7 +40,12 @@ permutes residuals. None of these calls refits the background transformation.
 ``Crossfitting`` is a separate workflow. Its transformations use the full input
 sample and its resampling pools use the training folds. An estimator is cloned
 and fitted per fold. A supplied prediction function stays fixed. Calling
-``cf(X_new)`` gives pooled estimates without observation-level contributions.
+``cf(X_new)`` gives pooled estimates without observation-level contributions
+or an evaluation index. In a cross-fitted run, each training and test set
+must contain distinct row positions and the two sets must be disjoint.
+Different splits may test the same row. Its contributions are averaged
+and the row appears once in the result, in original input order. Rows
+never tested are omitted.
 
 Data frames, arrays and prediction functions
 -----------------------------------------------
@@ -49,7 +57,8 @@ response with one value per row. A pandas Series must have the same index in
 the same order as the evaluation frame. Binary losses need labels 0 or 1 and
 probabilities in [0, 1].
 
-* Named frames require unique columns in exactly the same order. Missing,
+* Named frames require unique, nonmissing column labels in the same order.
+  Explicit feature names must also be unique and nonmissing. Missing,
   extra, renamed or reordered columns raise an error. When an array is mixed
   with a frame, array columns are positional. The caller is responsible for
   their order. An evaluation-only schema belongs to that result.
@@ -64,6 +73,14 @@ probabilities in [0, 1].
   ``ci.summary().table`` use them. Export with ``ci.summary().table.to_csv()``.
   Group results use group names. Latent coordinates use ``Z0``, ``Z1``, etc.
   Plotting and table calls can override display names with ``feature_names=``.
+* ``results.evaluation_index`` records the row labels of the contribution
+  matrix when the evaluation input is a frame. When pairing contributions
+  with a frame, keep the same index and order. A unique, stable observation
+  identifier makes this check informative. Identical duplicate labels or a
+  reset index can conceal a row swap. Unlabelled arrays are positional.
+* For label-free Brier and log losses the reference is a probability in
+  [0, 1]. When supplied, observed binary responses must be 0 or 1. Use
+  ``zero_one`` with observed binary labels.
 * A group dictionary maps each name to distinct zero-based feature indices.
   Overlap between groups is allowed. A label array needs one label per
   coordinate. A binary membership frame needs one row per coordinate and

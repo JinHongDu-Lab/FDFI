@@ -10,7 +10,13 @@ diagnostics and results. All functions return Matplotlib objects and accept
 
 Pass a result object to retain its labels. A named feature matrix must match
 the result's column order. Explicit ``feature_names`` override display labels.
-Array inputs remain supported. With Flow's ``method="both"``, the unsuffixed
+For ``summary_plot``, ``dependence_plot`` and ``waterfall_plot``, a feature
+frame must match the result's ``evaluation_index`` in order when available.
+A named row Series passed to ``waterfall_plot`` must identify the selected row.
+Use the original evaluation frame or the tested rows in input order for
+cross-fitted results. An array on either side uses row positions.
+
+With Flow's ``method="both"``, the unsuffixed
 values are CPI. For SCPI use the corresponding array getters and
 ``results.conf_int_scpi()``. Latent diagnostics use coordinate labels.
 

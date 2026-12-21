@@ -113,6 +113,7 @@ class ExplanationResults(_ResultBase):
         no_ueifs_reason: Optional[str] = None,
         method: Optional[str] = None,
         feature_names: Optional[Sequence] = None,
+        evaluation_index=None,
     ):
         check.integer(n_folds, "n_folds")
         if n is not None:
@@ -134,6 +135,20 @@ class ExplanationResults(_ResultBase):
                     raise ValueError(f"{key} must have shape {expected}, got {shape}")
         self.feature_names = check.labels(feature_names, d)
         self._data = _frozen_copy(data)
+        self._evaluation_index = None
+        if evaluation_index is not None:
+            contributions = data.get("ueifs_X")
+            if contributions is None:
+                raise ValueError("evaluation_index requires per-observation contributions")
+            pd = _require_pandas()
+            index = (
+                evaluation_index.copy(deep=True)
+                if isinstance(evaluation_index, pd.Index)
+                else pd.Index(evaluation_index, copy=True, tupleize_cols=False)
+            )
+            if len(index) != len(contributions):
+                raise ValueError("evaluation_index must have one label per contribution row")
+            self._evaluation_index = index
         self.explainer_name = explainer_name
         self.n = n
         #: Importance method of the fields: 'cpi', 'scpi', 'both' (CPI, and
@@ -144,6 +159,13 @@ class ExplanationResults(_ResultBase):
         self.n_folds = n_folds
         # Why the results hold no pseudo outcomes of each observation, if so.
         self._no_ueifs_reason = no_ueifs_reason
+
+    @property
+    def evaluation_index(self):
+        """Row labels in contribution order, or None for arrays or pooled estimates."""
+        if self._evaluation_index is not None:
+            return self._evaluation_index.copy(deep=True)
+        return None
 
     def _ueifs(self, key: str) -> np.ndarray:
         """Return the pseudo outcomes ``key``, explaining why when missing."""
@@ -440,6 +462,7 @@ class ExplanationResults(_ResultBase):
             n_folds=self.n_folds,
             method="scpi",
             feature_names=self.feature_names,
+            evaluation_index=self._evaluation_index,
         )
         return scpi.conf_int(*args, **kwargs)
 

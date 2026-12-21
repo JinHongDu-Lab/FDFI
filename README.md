@@ -73,7 +73,10 @@ print(ci.summary().table.to_csv())
 summary_bar(results, show=False)
 ```
 
-Use unique, identically ordered columns and matching response indices.
+Use unique, nonmissing column names in the same order and matching response
+indices. When plotting a result with its evaluation frame, keep the row
+labels in the original order. Cross-fitted contributions use the rows
+actually tested, each once, in input order.
 Arrays are positional. A bound predictor with `feature_names_in_` receives
 named frames. For a custom wrapper that needs columns, use a named background
 and `model_input="dataframe"`. Other callables receive arrays by default.

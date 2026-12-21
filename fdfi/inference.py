@@ -395,6 +395,8 @@ def conf_int(
         Number of cross-fitting folds the rows come from. With ``K > 1``
         folds, standard errors use ``sqrt(n (K - 1) / K)`` in place of
         ``sqrt(n)``, as :class:`~fdfi.explainers.Crossfitting` does.
+        Use the count from the fitted result. With overlapping test sets
+        the number of splits can exceed the number of distinct rows.
     groups, threshold_null
         As in :meth:`ExplanationResults.conf_int`: ``threshold_null`` sets the
         contributions of a feature with negative mean to zero before group

@@ -51,7 +51,8 @@ class OTExplainer(Explainer):
 
         * ``'cpi'`` – normalized CPI from the FDFI paper: apply the loss to
           every resample, average the loss differences, and multiply by
-          one half (``0.5 * E_b[L(r, ŷ_b) - L(r, ŷ)]``).
+          one half. With observed responses and squared or Brier loss, add
+          the orthogonalizing term ``(y - ŷ) * (ŷ - E_b[ŷ_b])``.
         * ``'scpi'`` – Sobol-CPI: average counterfactual predictions first,
           then apply the loss (``L(r, E_b[ŷ_b]) - L(r, ŷ)``).
 

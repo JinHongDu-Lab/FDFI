@@ -251,13 +251,14 @@ explainers:
 Crossfitting (Cross-Fitted Inference)
 -------------------------------------
 
-**Best for:** Small-to-moderate sample sizes where valid confidence intervals
-are critical
+**Best for:** Evaluating a predictor on held-out folds while sharing a
+transformation fitted on all input rows. This does not by itself establish
+small-sample coverage.
 
 **Pros:**
 
-- Eliminates overfitting bias in the disentanglement map
-- Yields valid standard errors and CIs even at small *n*
+- Refits a supplied estimator on each training fold
+- Restricts the latent resampling pool to training rows
 - Works with any explainer class (``OTExplainer``, ``EOTExplainer``,
   ``FlowExplainer``)
 - Supports any scikit-learn cross-validation splitter (``KFold``,

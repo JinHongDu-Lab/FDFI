@@ -36,22 +36,30 @@ def _inputs(y_true, y_pred):
         raise ValueError(
             f"y_true and y_pred shapes must broadcast, got {y.shape} and {p.shape}"
         ) from exc
-    # Boolean subtraction is undefined and unsigned subtraction wraps around.
-    if y.dtype.kind in "bu" and p.dtype.kind in "bu":
-        return y.astype(float), p.astype(float)
     return y, p
+
+
+def _residual(y, p):
+    # Subtract before squaring or taking absolute values. Native integer
+    # arithmetic can wrap even when both inputs fit in their original dtype.
+    if y.dtype.kind in "biu" and p.dtype.kind in "biu":
+        if max(y.itemsize, p.itemsize) == 8:
+            # Preserve small differences between large, adjacent 64-bit integers.
+            return np.asarray(y.astype(object) - p.astype(object), dtype=float)
+        return y.astype(float) - p.astype(float)
+    return y - p
 
 
 def squared_error(y_true: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
     """Squared-error (L2) loss: ``(y_true - y_pred) ** 2``."""
     y, p = _inputs(y_true, y_pred)
-    return (y - p) ** 2
+    return _residual(y, p) ** 2
 
 
 def absolute_error(y_true: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
     """Absolute-error (L1) loss: ``|y_true - y_pred|``."""
     y, p = _inputs(y_true, y_pred)
-    return np.abs(y - p)
+    return np.abs(_residual(y, p))
 
 
 def huber(y_true: np.ndarray, y_pred: np.ndarray, delta: float = 1.0) -> np.ndarray:
@@ -74,7 +82,7 @@ def pinball(y_true: np.ndarray, y_pred: np.ndarray, quantile: float = 0.5) -> np
     """
     check.probability(quantile, "quantile")
     y, p = _inputs(y_true, y_pred)
-    r = y - p
+    r = _residual(y, p)
     return np.maximum(quantile * r, (quantile - 1.0) * r)
 
 
@@ -82,7 +90,8 @@ def log_loss(y_true: np.ndarray, y_pred: np.ndarray, eps: float = 1e-12) -> np.n
     """
     Binary cross-entropy (log loss).
 
-    ``y_true`` are labels in ``{0, 1}`` and ``y_pred`` are predicted
+    ``y_true`` may be binary labels or soft probability references for
+    label-free divergence. ``y_pred`` contains predicted
     probabilities ``P(y = 1)``; probabilities are clipped to
     ``[eps, 1 - eps]`` for numerical stability.
     """
@@ -100,15 +109,19 @@ def brier(y_true: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
     """
     Brier score for binary probabilities: ``(y_true - y_pred) ** 2``.
 
-    Numerically identical to :func:`squared_error` but kept separate to signal
-    a classification (probability) use case.
+    Both arguments must lie in [0, 1]. A soft reference is valid for
+    label-free divergence. Explainers check observed labels separately.
     """
-    return squared_error(y_true, y_pred)
+    y, p = _inputs(y_true, y_pred)
+    for name, values in (("y_true", y), ("y_pred", p)):
+        if ((values < 0) | (values > 1)).any():
+            raise ValueError(f"brier requires {name} in [0, 1]")
+    return _residual(y, p) ** 2
 
 
 def zero_one(y_true: np.ndarray, y_pred: np.ndarray, threshold: float = 0.5) -> np.ndarray:
     """
-    0-1 misclassification loss for binary predictions.
+    0-1 misclassification loss for binary labels and thresholded scores.
 
     ``y_pred`` is thresholded at ``threshold`` to obtain a hard label, which is
     compared with ``y_true``; returns ``1.0`` for a mistake and ``0.0``
@@ -116,6 +129,8 @@ def zero_one(y_true: np.ndarray, y_pred: np.ndarray, threshold: float = 0.5) -> 
     """
     check.real(threshold, "threshold")
     y, p = _inputs(y_true, y_pred)
+    if not np.isin(y, (0, 1)).all():
+        raise ValueError("zero_one requires binary y_true labels (0 or 1)")
     pred_label = (p >= threshold).astype(y.dtype)
     return (y != pred_label).astype(float)
 

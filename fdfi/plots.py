@@ -58,7 +58,14 @@ def _plot_labels(values, features, explicit):
 def _contributions(values, features, names):
     names = _plot_labels(values, features, names)
     if isinstance(values, ExplanationResults):
-        values = values.get_ueifs_X()
+        result = values
+        values = result.get_ueifs_X()
+        if hasattr(features, "columns"):
+            index = result.evaluation_index
+            if index is not None and not index.equals(features.index):
+                raise ValueError(
+                    "features index must match the evaluation index in the same row order"
+                )
     array = check.numeric(values, "shap_values")
     if not array.size:
         raise ValueError("shap_values must be nonempty")
@@ -569,6 +576,18 @@ def waterfall_plot(
     if values.ndim == 2:
         row = kwargs.pop("row", None)
         check.integer(row, "row", 0, len(values) - 1)
+        # A Series selected with frame.iloc[row] carries the original row label.
+        if (
+            isinstance(shap_values, ExplanationResults)
+            and getattr(features, "name", None) is not None
+            and hasattr(features, "iloc")
+            and np.ndim(features) == 1
+        ):
+            index = shap_values.evaluation_index
+            if index is not None and not index[row : row + 1].isin([features.name])[0]:
+                raise ValueError(
+                    f"features row label must match the evaluation index at row {row}"
+                )
         if features is not None and np.ndim(features) == 2:
             if np.shape(features) != values.shape:
                 raise ValueError("features must match the contribution matrix shape")

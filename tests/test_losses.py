@@ -77,9 +77,10 @@ class TestBuiltinLosses:
     def test_shapes_no_reduction(self):
         y_true = np.array([1.0, 2.0, 3.0])
         y_pred = np.array([1.5, 2.0, 2.0])
-        for fn in (squared_error, absolute_error, huber, pinball, brier):
+        for fn in (squared_error, absolute_error, huber, pinball):
             out = fn(y_true, y_pred)
             assert out.shape == (3,)
+        assert brier(np.array([0, 1, 0]), np.array([0.1, 0.6, 0.3])).shape == (3,)
 
     def test_squared_error_values(self):
         assert np.allclose(

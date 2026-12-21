@@ -54,8 +54,10 @@ class EOTExplainer(Explainer):
     model over draws from the backward conditional.  Counterfactuals replace
     ``Z_j`` by draws from its marginal and are scored by ``method``:
 
-    - ``'cpi'``: one half the average per-replicate loss difference.  The
-      baseline averages ``n_eta`` coupling draws.  For the squared error each
+    - ``'cpi'`` starts from half the average per-replicate loss difference.
+      With observed responses and squared or Brier loss it includes the
+      orthogonalizing term. The baseline averages ``n_eta`` coupling draws.
+      For squared or Brier loss with a noisy coupling, each
       replicate uses two draws, whose difference estimates its Monte Carlo
       variance, and the Monte Carlo bias is removed (see
       :meth:`Explainer._ueif_from_counterfactuals`); a feature costs

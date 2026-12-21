@@ -58,7 +58,21 @@ def numeric(values, name):
         raise ValueError(
             f"{name} contains NaN or infinite values. Supply finite values."
         )
-    return arr
+    # Reversed frames can expose negative strides, which PyTorch rejects.
+    # Preserve the logical row order when a fresh evaluation uses such a view.
+    return arr.copy() if any(stride < 0 for stride in arr.strides) else arr
+
+
+def _missing_label(label):
+    # Tuple labels may be keys of a pandas MultiIndex.
+    if isinstance(label, tuple):
+        return any(_missing_label(part) for part in label)
+    if label is None:
+        return True
+    try:
+        return bool(label != label)  # NaN and NaT
+    except (TypeError, ValueError):
+        return True  # pandas.NA has no boolean value
 
 
 def columns(data, name="X"):
@@ -66,6 +80,8 @@ def columns(data, name="X"):
         return None
     if not data.columns.is_unique:
         raise ValueError(f"{name} has duplicate columns. Use unique feature names.")
+    if any(_missing_label(label) for label in data.columns):
+        raise ValueError(f"{name} has missing column names. Supply a name for each column.")
     return tuple(data.columns)
 
 
@@ -150,4 +166,12 @@ def labels(names, size):
             f"feature_names must have one entry per feature or unit ({size}), "
             f"got {len(result)}"
         )
+    try:
+        unique_count = len(set(result))
+    except TypeError as exc:
+        raise ValueError("feature_names must contain hashable labels") from exc
+    if unique_count != len(result):
+        raise ValueError("feature_names must be unique. Remove duplicate labels.")
+    if any(_missing_label(label) for label in result):
+        raise ValueError("feature_names cannot contain missing labels")
     return result

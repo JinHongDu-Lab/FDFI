@@ -47,8 +47,10 @@ class FlowExplainer(Explainer):
     permuter : object, optional
         Regressor for conditional permutation method. Defaults to LinearRegression.
     method : str, default='cpi'
-        Which importance method to use:
-        - 'cpi': normalized CPI - half the average loss difference
+        The following methods are available.
+
+        - 'cpi': normalized CPI, including the orthogonalizing term for
+          squared or Brier loss when responses are supplied
         - 'scpi': Sobol-CPI - average predictions before applying the loss
         - 'both': Compute both CPI and SCPI
     random_state : int, optional
@@ -669,6 +671,7 @@ class FlowExplainer(Explainer):
         """
         if self.method != "both":
             return self._explain(X, y)
+        index = X.index if hasattr(X, "columns") else None
         X, y, names = self._evaluation(X, y)
         ueifs = self._ueifs_by_method(X, y)
         results = {}
@@ -684,4 +687,5 @@ class FlowExplainer(Explainer):
             n=n,
             method="both",
             feature_names=names,
+            evaluation_index=index,
         )

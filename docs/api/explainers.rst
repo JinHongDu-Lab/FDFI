@@ -126,7 +126,9 @@ Passing true labels ``y`` at call time (``explainer(X_test, y=y_test)``) uses th
 loss-difference (DFI) form. If ``y`` is omitted, a label-free form referencing the
 model's own prediction is used (prediction shift for regression losses; a Bregman
 divergence such as KL for proper scoring rules). Non-proper losses like
-``'zero_one'`` should be used with ``y``.
+``'zero_one'`` should be used with ``y``. Both Brier and log loss accept
+soft probability references for label-free divergence. The direct
+``zero_one`` function requires binary labels and thresholds finite scores.
 
 .. code-block:: python
 

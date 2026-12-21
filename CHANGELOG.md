@@ -83,6 +83,14 @@
   ``n_folds`` for the cross-fitted scale ``sqrt(n (K - 1) / K)``.
 
 ### Fixed
+- Check evaluation row labels before pairing contributions with feature
+  frames, including out-of-fold results with partial test coverage.
+- Reject missing or duplicate feature names, repeated positions within
+  a CV fold's training or test set, invalid Brier probabilities and
+  nonbinary zero-one labels. Preserve soft probability references for
+  Brier and log loss.
+- Avoid integer wraparound in regression losses and handle reversed
+  feature matrices when converting to PyTorch tensors.
 - ``FlowExplainer.set_flow()`` and ``fit_flow()`` no longer re-encode the
   data for diagnostics when ``compute_diagnostics=False``.
 - The flow Jacobian no longer triggers PyTorch's warning about converting a

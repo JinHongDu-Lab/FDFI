@@ -124,6 +124,7 @@ class Crossfitting(Explainer):
             check.integer(random_state, "random_state", 0)
         if cv_kwargs is not None and not isinstance(cv_kwargs, dict):
             raise TypeError("cv_kwargs must be a dictionary")
+        self._data_index = data.index.copy(deep=True) if hasattr(data, "columns") else None
         self.explainer_class = explainer_class
         self.y = check.response(y, data, len(self.data), self._binary)
         for key, value in [("groups", groups), *(cv_kwargs or {}).items()]:
@@ -215,7 +216,7 @@ class Crossfitting(Explainer):
     @staticmethod
     def _fold_indices(train, test, n):
         parts = []
-        for values in (train, test):
+        for part, values in (("training", train), ("test", test)):
             idx = np.asarray(values)
             if idx.dtype.kind == "b" and idx.shape == (n,):
                 idx = np.flatnonzero(idx)
@@ -228,6 +229,10 @@ class Crossfitting(Explainer):
             ):
                 raise ValueError(
                     f"cv.split() must yield nonempty row indices in [0, {n})"
+                )
+            if np.unique(idx).size != idx.size:
+                raise ValueError(
+                    f"cv.split() returned duplicate {part} row indices within a fold"
                 )
             parts.append(idx)
         if np.intersect1d(*parts).size:
@@ -367,6 +372,8 @@ class Crossfitting(Explainer):
             explainer_name=type(self).__name__,
             n=n_eff,
             n_folds=n_folds,
+            # The accumulator is in input order, including each held-out row once.
+            evaluation_index=self._data_index[seen] if self._data_index is not None else None,
             method=self._fold_method(),
             feature_names=self.feature_names,
         )

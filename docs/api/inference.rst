@@ -20,7 +20,12 @@ explainer, for example in a user-written cross-fitting loop:
 A contribution DataFrame supplies labels for ``ci.names``. Use finite
 contributions with at least two rows, a positive integer ``n_folds``, a
 boolean ``threshold_null`` and an ``alpha`` strictly between zero and one.
-See :doc:`../user_guide/named_inputs` for group membership and ordering.
+Use the fold count associated with the contributions. A disjoint K-fold
+partition has at most as many folds as observations. A repeated random
+splitter can produce more splits than distinct held-out rows. The matrix
+alone cannot identify the splitting scheme or validate its statistical
+assumptions. See :doc:`../user_guide/named_inputs` for group membership and
+ordering.
 
 Functions
 ---------
