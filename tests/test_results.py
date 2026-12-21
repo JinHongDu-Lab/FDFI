@@ -318,9 +318,14 @@ class TestSummaryOutput:
     def test_exports_show_nan_as_nan(self):
         from fdfi.inference import wald_inference
 
-        ci = wald_inference(np.array([0.5, np.nan, 0.2]), np.array([0.1, np.nan, 0.1]),
-                            n=100, margin_method="fixed", var_floor_method="fixed")
-        s = ci.summary()
+        finite = wald_inference(np.array([0.5, 0.3, 0.2]), np.array([0.1, 0.1, 0.1]),
+                                n=100, margin_method="fixed", var_floor_method="fixed")
+        data = {k: (np.array(v, copy=True) if isinstance(v, np.ndarray) else v)
+                for k, v in finite._data.items()}
+        for key in ("score", "se", "ci_lower", "ci_upper"):
+            data[key] = data[key].astype(float)
+            data[key][1] = np.nan
+        s = ConfIntResults(data, dict(finite.settings)).summary()
         assert "nan" in s.as_text()
         assert "NaN" in s.as_latex() and "infty" not in s.as_latex().split("\\midrule")[2]
         row = [line for line in s.as_html().splitlines() if "<th>1</th>" in line]
