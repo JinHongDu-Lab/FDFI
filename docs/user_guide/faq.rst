@@ -112,6 +112,7 @@ The **margin** is a threshold for practical significance. Instead of testing
 
    ci = results.conf_int(
        margin=0.01,  # Only significant if importance > 0.01
+       margin_method="fixed",  # otherwise the margin is chosen from the data
        alternative="greater",
    )
 

@@ -7,6 +7,7 @@ per-observation contributions computed outside an explainer, for example in a
 user-written cross-fitting loop or by another importance estimator.
 """
 
+import warnings
 from typing import Any, Optional, Sequence, Tuple, Union
 
 import numpy as np
@@ -128,6 +129,14 @@ def _select_margin(
     verbose: bool,
 ) -> Tuple[float, str, bool]:
     """Return ``(margin, method used, whether 'auto' chose it)``."""
+    if margin != 0 and margin_method != "fixed":
+        warnings.warn(
+            f"margin={margin} is ignored because margin_method="
+            f"{margin_method!r} chooses the margin; pass margin_method='fixed' "
+            "to test against it.",
+            UserWarning,
+            stacklevel=4,
+        )
     auto = margin_method == "auto"
     method = margin_method
     if auto:

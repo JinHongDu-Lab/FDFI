@@ -176,3 +176,21 @@ def test_flow_jacobian_has_no_tensor_warning():
         warnings.simplefilter("error")
         J = model.Jacobi_N(np.ones(3), t_span=(0, 1))
     assert J.shape == (3, 3)
+
+
+def test_margin_ignored_without_fixed_method_warns():
+    rng = np.random.default_rng(3)
+    ueifs = rng.normal(0.1, 1.0, size=(200, 4))
+    with pytest.warns(UserWarning, match="margin_method='fixed'"):
+        ci = conf_int(ueifs, margin=0.5, alternative="greater")
+    assert ci.settings["margin"] == 0.0  # 'auto' with 4 units
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fixed = conf_int(ueifs, margin=0.5, margin_method="fixed", alternative="greater")
+    assert fixed.settings["margin"] == 0.5
+
+
+def test_inference_is_reachable_from_package():
+    import fdfi
+
+    assert fdfi.inference.conf_int is conf_int

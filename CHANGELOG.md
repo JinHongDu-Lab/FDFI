@@ -74,10 +74,13 @@
   feature with no effect but a small positive estimate (for example a
   label-free score) can be significant; for confirmatory analyses, prespecify
   the margin with ``margin_method='fixed'`` and use the fixed variance floor.
+- A nonzero ``margin`` with a ``margin_method`` other than ``'fixed'`` is
+  ignored, as before, but now raises a ``UserWarning`` that says so.
 - One-sided (``'greater'``) p-values use the normal survival function, so
   they stay accurate far in the tail instead of rounding to 0.
 
 ### Added
+- ``import fdfi`` makes ``fdfi.inference`` available.
 - ``fdfi.inference`` holds the Wald inference shared by explainers.
   ``fdfi.inference.conf_int(ueifs, ...)`` applies ``conf_int()`` to
   per-observation contributions computed outside an explainer, with

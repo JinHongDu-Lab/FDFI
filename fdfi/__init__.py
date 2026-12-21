@@ -48,6 +48,7 @@ __version__ = _resolve_version()
 __author__ = "FDFI Team"
 
 from .explainers import Crossfitting
+from . import inference
 from .losses import (
     resolve_loss,
     available_losses,
@@ -63,6 +64,7 @@ from .losses import (
 __all__ = [
     "__version__",
     "Crossfitting",
+    "inference",
     "ExplanationResults",
     "ConfIntResults",
     "FeatureImportanceSummary",
