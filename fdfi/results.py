@@ -783,7 +783,9 @@ class FeatureImportanceSummary:
         """Return the summary as a LaTeX table (uses ``booktabs``)."""
 
         def cell(key: str, value: float) -> str:
-            if not np.isfinite(value):
+            if np.isnan(value):
+                return "NaN"
+            if np.isinf(value):
                 return r"$\infty$" if value > 0 else r"$-\infty$"
             return f"{value:.2f}" if key == "zscore" else f"{value:.4f}"
 
@@ -818,7 +820,9 @@ class FeatureImportanceSummary:
         """Return the summary as an HTML table."""
 
         def cell(key: str, value: float) -> str:
-            if not np.isfinite(value):
+            if np.isnan(value):
+                return "nan"
+            if np.isinf(value):
                 return "inf" if value > 0 else "-inf"
             return f"{value:.2f}" if key == "zscore" else f"{value:.4f}"
 

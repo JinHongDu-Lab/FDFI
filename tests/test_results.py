@@ -315,6 +315,17 @@ class TestSummaryOutput:
         html = s.as_html()
         assert "<table>" in html and s._repr_html_() == html
 
+    def test_exports_show_nan_as_nan(self):
+        from fdfi.inference import wald_inference
+
+        ci = wald_inference(np.array([0.5, np.nan, 0.2]), np.array([0.1, np.nan, 0.1]),
+                            n=100, margin_method="fixed", var_floor_method="fixed")
+        s = ci.summary()
+        assert "nan" in s.as_text()
+        assert "NaN" in s.as_latex() and "infty" not in s.as_latex().split("\\midrule")[2]
+        row = [line for line in s.as_html().splitlines() if "<th>1</th>" in line]
+        assert row and "-inf" not in row[0] and "nan" in row[0]
+
     def test_text_works_without_pandas(self, fitted_ot, monkeypatch):
         import sys
 
