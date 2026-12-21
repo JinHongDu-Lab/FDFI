@@ -104,9 +104,12 @@ from ``ci.settings["margin"]``.
 
 A margin chosen from the estimates is exploratory: the intervals and p-values
 do not account for its selection, and with a handful of units it is one of a
-few numbers, which is why ``'auto'`` uses ``m = 0`` below 10 units. For a
-confirmatory analysis, fix the margin in advance and use the fixed variance
-floor:
+few numbers, which is why ``'auto'`` uses ``m = 0`` below 10 units. With
+``m = 0`` the test is not conservative near zero: a feature with no effect can
+have a small positive estimate, for example a label-free score, which is never
+negative, or one from an imperfect transformation, and then be reported as
+significant. For a confirmatory analysis, fix the margin in advance and use
+the fixed variance floor:
 
 .. code-block:: python
 

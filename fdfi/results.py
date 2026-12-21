@@ -314,6 +314,8 @@ class ExplanationResults(_ResultBase):
             with fewer than 30 and 'mixture' otherwise. Importance is a
             quadratic functional, so Wald inference is not valid near zero;
             testing a practical null ``phi <= m`` makes it conservative there.
+            With ``m = 0`` (fewer than 10 units) it is not, and a feature with
+            no effect but a small positive estimate can be significant.
             A margin chosen from the estimates is exploratory: the intervals
             and p-values do not account for its selection, and under the gap
             rule the unit whose estimate equals ``m`` has z-statistic 0.

@@ -48,6 +48,14 @@
   the table, or returned it as a string with ``print_output=False``.
 - **Breaking:** ``to_frame()`` of both result objects was renamed
   ``summary_frame()``, as in statsmodels.
+- **Breaking:** the arrays returned by the getters of both result objects
+  are read-only, so that a result cannot be changed after it is created; use
+  ``np.array(results.get_phi_X())`` for a writable copy. The explainer
+  attributes ``ueifs_X`` and ``ueifs_Z`` were removed; use
+  ``results.get_ueifs_X()`` and ``results.get_ueifs_Z()``. ``ConfIntResults``
+  is created by ``results.conf_int()`` or ``fdfi.inference.conf_int()``; its
+  constructor now takes ``(data, settings)`` instead of
+  ``(data, alpha=, target=)``.
 - **Breaking:** ``ExplanationResults.importance()`` and ``top_features()`` were
   removed; use ``get_phi_X()`` or ``get_phi_Z()``, and
   ``summary_frame(sort=True)`` for the features ordered by importance.
@@ -62,7 +70,10 @@
 - **Automatic margin with few units**: ``margin_method='auto'`` now uses
   ``m = 0`` with fewer than 10 units, the gap rule with fewer than 30 and the
   mixture rule otherwise. A margin chosen from a handful of estimates is one
-  of them.
+  of them. With ``m = 0`` the test is not conservative near zero, so a
+  feature with no effect but a small positive estimate (for example a
+  label-free score) can be significant; for confirmatory analyses, prespecify
+  the margin with ``margin_method='fixed'`` and use the fixed variance floor.
 - One-sided (``'greater'``) p-values use the normal survival function, so
   they stay accurate far in the tail instead of rounding to 0.
 

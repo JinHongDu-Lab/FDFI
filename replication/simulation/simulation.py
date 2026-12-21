@@ -443,6 +443,12 @@ def _benchmark_inference(
     ``c = min(sd(Y), Var(Y), Var(Y)^2, Var(Y)^4) / d^2`` to the variance of the
     contributions: ``conf_int`` adds ``var_floor_c^2 / n`` to the squared
     standard error, whose scale is ``n (K - 1) / K`` with K folds.
+
+    The contributions must be finite: ``conf_int`` raises ``ValueError``
+    otherwise, and the run of that method and seed is then recorded with
+    status ``FAILED``. (The function used for the reported results averaged
+    over the finite entries instead; every reported run has status
+    ``SUCCESS``.)
     """
     ueifs = np.asarray(ueifs, dtype=float)
     if ueifs.ndim != 2 or ueifs.shape[0] != len(y):
