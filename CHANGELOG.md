@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.0] - Unreleased
 ### Changed
 - **Inference is a method of the results object**: ``results.conf_int()``
   replaces ``explainer.conf_int()``. The old method used the results saved by
@@ -76,6 +76,8 @@
   data for diagnostics when ``compute_diagnostics=False``.
 - The flow Jacobian no longer triggers PyTorch's warning about converting a
   tensor that requires grad; the values are unchanged.
+- The ``TwoComponentMixture`` docstring no longer raises a ``SyntaxWarning``
+  (invalid escape sequence) when ``fdfi.utils`` is first compiled.
 
 ### Replication
 - The benchmark computes its tests with ``fdfi.inference.conf_int`` (fixed
@@ -88,6 +90,9 @@
   platform of the reported results) and differ on other platforms.
 - The replication environment uses Python 3.13.18 instead of 3.10.19, with
   the same versions of all other packages.
+- The bundled source archive is ``fdfi-0.3.0.tar.gz``, whose interface the
+  scripts use; the shipped simulation results were computed with fdfi 0.2.1,
+  and 0.3.0 gives the same benchmark numbers.
 
 ### Supported Python versions
 - fdfi requires Python 3.10 or later (Python 3.8 and 3.9 have reached end of

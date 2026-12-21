@@ -1,4 +1,4 @@
-"""Tests for result classes, printing methods and summary() output (JSS revision)."""
+"""Tests for result classes, printing methods and summary() output."""
 
 import numpy as np
 import pytest
@@ -185,7 +185,7 @@ class TestExplainerRepr:
 
 
 class TestInferenceOnResults:
-    """Inference is a method of the results of each call (editor's comment)."""
+    """Inference is a method of the results of each call."""
 
     def test_earlier_results_unchanged_by_later_call(self):
         rng = np.random.default_rng(7)

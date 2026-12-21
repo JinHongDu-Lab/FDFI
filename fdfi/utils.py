@@ -185,7 +185,7 @@ def check_additivity(
 
 @dataclass
 class TwoComponentMixture:
-    """
+    r"""
     Two-component Gaussian mixture model for quantile estimation.
 
     Fits a two-Gaussian mixture to a 1-D array of non-negative values and

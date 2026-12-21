@@ -12,7 +12,7 @@ replication/
 ├── requirements.txt
 ├── requirements-lock.txt
 ├── environment.yml
-├── fdfi-0.2.1.tar.gz
+├── fdfi-0.3.0.tar.gz
 ├── case_study/
 │   ├── case_studies.py
 │   ├── data/
@@ -49,9 +49,11 @@ replication/
 
 **Top level**
 
-- `fdfi-0.2.1.tar.gz`: source code of fdfi 0.2.1, the version used for the
-  results in the manuscript, with the `get_*()` result interface used by these
-  scripts. The result accessors do not change the numerical calculations.
+- `fdfi-0.3.0.tar.gz`: source code of fdfi 0.3.0, the version described in
+  the manuscript and used by these scripts. The simulation results in
+  `simulation/results/` were computed with fdfi 0.2.1; version 0.3.0 changes
+  the inference interface, not the benchmark calculations, and gives the same
+  numbers.
 - `requirements.txt`: the Python packages and versions used for the reported
   results.
 - `requirements-lock.txt`: the complete list of installed packages, including
@@ -119,7 +121,7 @@ conda env create -f environment.yml
 conda activate fdfi-replication
 ```
 
-Both files pin the same package versions. The path `./fdfi-0.2.1.tar.gz` in
+Both files pin the same package versions. The path `./fdfi-0.3.0.tar.gz` in
 `requirements.txt` is relative, so the command must be run in this folder.
 Installing the bundled source archive needs internet access to download its
 build tool (setuptools). To reproduce the Linux environment exactly, install
