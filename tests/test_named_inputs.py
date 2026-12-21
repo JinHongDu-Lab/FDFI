@@ -203,9 +203,10 @@ def test_crossfit_frames_and_new_data(data, estimator):
         cf(X.iloc[:, ::-1])
     if not estimator:
         plain = Crossfitting(predict, X.values[:60], y=y.values[:60], cv=3, nsamples=3)
-        np.testing.assert_array_equal(result.get_phi_X(), plain().get_phi_X())
-        np.testing.assert_array_equal(
-            new.get_phi_X(), plain(X.values[60:], y.values[60:]).get_phi_X()
+        # Same numbers up to the summation order of different memory layouts.
+        np.testing.assert_allclose(result.get_phi_X(), plain().get_phi_X(), rtol=1e-12)
+        np.testing.assert_allclose(
+            new.get_phi_X(), plain(X.values[60:], y.values[60:]).get_phi_X(), rtol=1e-12
         )
 
 

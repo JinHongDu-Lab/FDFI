@@ -243,3 +243,13 @@ def test_float_residual_path(dtype):
         got = fn(a, b)
         assert got.dtype == expected.dtype
         np.testing.assert_array_equal(got, expected)
+
+
+def test_diagnose_on_a_subset_of_another_size():
+    rng = np.random.default_rng(5)
+    X = rng.normal(size=(100, 3))
+    explainer = OTExplainer(lambda x: x[:, 0], X, nsamples=3)
+    diag = explainer.diagnose(X_orig=X[:40])
+    assert np.isfinite(diag["distribution_fidelity_mmd"])
+    with pytest.raises(ValueError):
+        explainer.diagnose(X_orig=X[:40, :2])

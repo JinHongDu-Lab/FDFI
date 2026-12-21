@@ -546,11 +546,12 @@ class Explainer:
         if X_orig is None or Z_full is None:
             return None
 
+        # Neither diagnostic pairs rows: dCor uses Z alone, and the MMD compares
+        # the distribution of X_orig with that of the decoded Z, so X_orig may
+        # be a subset of a different size; only the widths must agree.
         X_arr = check.matrix(X_orig, "X_orig")
-        Z_arr = check.matrix(Z_full, "Z_full")
-        if X_arr.shape != Z_arr.shape:
-            raise ValueError("X_orig and Z_full must have the same shape")
-        n = len(X_arr)
+        Z_arr = check.matrix(Z_full, "Z_full", width=X_arr.shape[1])
+        n = max(len(X_arr), len(Z_arr))
         X_use, Z_use = X_arr, Z_arr
         subset_size = None
         if (
