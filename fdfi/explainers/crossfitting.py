@@ -39,8 +39,9 @@ class Crossfitting(Explainer):
     (``get_ueifs_X()``, ``get_ueifs_Z()``) and the number of folds
     ``results.n_folds``; standard errors use ``sqrt(n (K - 1) / K)``, so do
     not compute inference from the pseudo outcomes directly, but use
-    ``results.conf_int()`` or
-    ``fdfi.inference.conf_int(ueifs, n_folds=results.n_folds)``.
+    ``results.conf_int()`` or ``fdfi.inference.conf_int(ueifs,
+    groups=np.arange(d), n_folds=results.n_folds)``, where each feature is
+    its own group, so that a feature with a negative mean is set to 0.
 
     The results of scoring new data (``explainer(X_new)``) average the
     estimates of the fold explainers and pool their standard errors, and keep

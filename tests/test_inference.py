@@ -105,13 +105,17 @@ def test_conf_int_matches_results_groups(ot_data):
                                       getattr(expected, f"get_{field}")())
 
 
-def test_conf_int_matches_crossfitting(ot_data):
+@pytest.mark.parametrize("kw", [
+    dict(alternative="greater", margin_method="fixed",
+         var_floor_method="fixed", var_floor_c=0.1),
+    dict(),  # defaults: automatic margin, mixture floor
+    dict(alternative="greater", multitest_method="fdr_bh"),
+])
+def test_conf_int_matches_crossfitting(ot_data, kw):
     X, y = ot_data
     cf = Crossfitting(_model, X, explainer_class=OTExplainer, cv=2, y=y,
                       nsamples=5, random_state=0)
     results = cf()
-    kw = dict(alternative="greater", margin_method="fixed",
-              var_floor_method="fixed", var_floor_c=0.1)
     expected = results.conf_int(**kw)
     # Crossfitting thresholds every feature, i.e. every feature is its own group.
     got = conf_int(results.get_ueifs_X(), n_folds=2, groups=np.arange(X.shape[1]), **kw)

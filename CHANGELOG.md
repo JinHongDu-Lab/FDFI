@@ -19,9 +19,10 @@
   ``get_ueifs_X()``, ``get_ueifs_Z()`` and group inference on them raise
   ``ValueError`` with the reason. The results of ``cf()`` record the number
   of folds ``results.n_folds``; their pseudo outcomes are pooled over the
-  folds, so inference from them uses
-  ``fdfi.inference.conf_int(ueifs, n_folds=results.n_folds)`` or
-  ``results.conf_int()``.
+  folds, so inference from them uses ``results.conf_int()`` or
+  ``fdfi.inference.conf_int(ueifs, groups=np.arange(d),
+  n_folds=results.n_folds)`` (each feature its own group, so that a feature
+  with a negative mean is set to 0, as in ``Crossfitting``).
 - **CPI and SCPI are named in the results**: ``results.method`` records the
   importance method, and the summary table shows it (``Method: OTExplainer
   (CPI)``). For FlowExplainer with ``method='both'``, the getters without a

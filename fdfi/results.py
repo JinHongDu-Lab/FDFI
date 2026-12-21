@@ -162,7 +162,9 @@ class ExplanationResults(_ResultBase):
            with a negative mean to 0, so their mean and standard error differ
            from ``get_phi_X()`` and ``get_se_X()``. Do not compute inference
            from them directly: use ``results.conf_int()``, or
-           ``fdfi.inference.conf_int(ueifs, n_folds=results.n_folds)``.
+           ``fdfi.inference.conf_int(ueifs, groups=np.arange(d),
+           n_folds=results.n_folds)``, where each feature is its own group,
+           so that a feature with a negative mean is set to 0.
         """
         return self._ueifs("ueifs_X")
 
@@ -177,7 +179,9 @@ class ExplanationResults(_ResultBase):
            with a negative mean to 0, so their mean and standard error differ
            from ``get_phi_Z()`` and ``get_se_Z()``. Do not compute inference
            from them directly: use ``results.conf_int()``, or
-           ``fdfi.inference.conf_int(ueifs, n_folds=results.n_folds)``.
+           ``fdfi.inference.conf_int(ueifs, groups=np.arange(d),
+           n_folds=results.n_folds)``, where each feature is its own group,
+           so that a feature with a negative mean is set to 0.
         """
         return self._ueifs("ueifs_Z")
 

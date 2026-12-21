@@ -390,7 +390,9 @@ intervals even when the sample size is small.
    error uses ``sqrt(n (K - 1) / K)``, and ``get_phi_X()`` sets the estimate
    of a feature with a negative mean to 0, so do not compute inference from
    them directly: use ``results.conf_int()``, or
-   ``fdfi.inference.conf_int(results.get_ueifs_X(), n_folds=results.n_folds)``.
+   ``fdfi.inference.conf_int(results.get_ueifs_X(), groups=np.arange(d),
+   n_folds=results.n_folds)`` (each feature its own group, so that, as in
+   ``Crossfitting``, a feature with a negative mean is set to 0).
 
    ``results_new = cf(X_test)`` keeps only the averaged estimates and pooled
    standard errors of the fold explainers, so ``get_ueifs_X()``,

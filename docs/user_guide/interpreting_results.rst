@@ -82,7 +82,9 @@ call; the explainer does not keep them.
    so computing the mean and standard error of ``get_ueifs_X()`` or
    ``get_ueifs_Z()`` directly gives wrong results. For inference use
    ``results.conf_int()``, or
-   ``fdfi.inference.conf_int(results.get_ueifs_X(), n_folds=results.n_folds)``.
+   ``fdfi.inference.conf_int(results.get_ueifs_X(), groups=np.arange(d),
+   n_folds=results.n_folds)`` (each feature its own group, so that, as in
+   ``Crossfitting``, a feature with a negative mean is set to 0).
 
    The results of ``Crossfitting`` on new data (``cf(X_new)``) average the
    estimates of the fold explainers and keep no per-sample UEIFs, so
