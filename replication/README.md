@@ -231,8 +231,8 @@ python rerun_parallel.py merge      # update results/ and draw Figures 1, 2 and 
   of the 50 seeds.
 - `runtime` runs sequentially, as in `run_benchmark.py`, because it records
   wall-clock times. Run it on an otherwise idle machine. It times only OT, EOT
-  and FDFI; the times of the other methods are kept from
-  `results/runtime_results.csv`.
+  and FDFI, or the methods given with `--methods` (e.g. `--methods OT EOT`);
+  the times of the other methods are kept from `results/runtime_results.csv`.
 - `merge` replaces the rows of every method that was rerun in `results/` and
   keeps the other rows.
 - Intermediate results are written to `rerun/parallel/`.

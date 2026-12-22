@@ -10,7 +10,8 @@ It was used to update Figures 1, 2 and B.1 to fdfi 0.2.1:
     python rerun_parallel.py merge          # write results/ and the figures
 
 ``benchmark`` runs DFI-OT, DFI-EOT and FDFI; ``--baselines`` runs LOCO and
-CPI. ``runtime`` times OT, EOT and FDFI only; the LOCO, CPI, nLOCO, dLOCO
+CPI. ``runtime`` times OT, EOT and FDFI only (or those given with
+``--methods``); the LOCO, CPI, nLOCO, dLOCO
 and SHAP timings do not call fdfi and are kept from
 ``results/runtime_results.csv``.
 ``merge`` replaces the rows of every group that was rerun.
@@ -88,12 +89,12 @@ def run_benchmark(workers, threads, n_seeds, baselines):
             print(f"shard {future.result()} done", flush=True)
 
 
-def run_runtime(n_seeds):
+def run_runtime(n_seeds, methods=FDFI_RUNTIME_METHODS):
     _limit_threads(1)
     sys.path.insert(0, str(HERE))
     import simulation
 
-    simulation.RUNTIME_METHODS = FDFI_RUNTIME_METHODS
+    simulation.RUNTIME_METHODS = tuple(methods)
     if n_seeds:
         simulation.D3_RUNTIME_REPETITIONS = n_seeds
     out = WORK / "runtime"
@@ -144,8 +145,9 @@ def merge():
             raise SystemExit(f"{len(failed)} failed runtime rows")
         path = results / "runtime_results.csv"
         saved = pd.read_csv(path)
+        # Replace only the methods that were rerun.
         merged = pd.concat(
-            [saved[~saved["method"].isin(FDFI_RUNTIME_METHODS)], new[saved.columns]],
+            [saved[~saved["method"].isin(set(new["method"]))], new[saved.columns]],
             ignore_index=True,
         )
         merged.to_csv(path, index=False)
@@ -166,11 +168,14 @@ def main():
                         help="benchmark LOCO and CPI instead of the fdfi methods")
     parser.add_argument("--seeds", type=int, default=None,
                         help="number of seeds (default: 50 benchmark, 16 runtime)")
+    parser.add_argument("--methods", nargs="+", choices=FDFI_RUNTIME_METHODS,
+                        default=list(FDFI_RUNTIME_METHODS),
+                        help="methods timed by runtime (default: OT EOT FDFI)")
     args = parser.parse_args()
     if args.step == "benchmark":
         run_benchmark(args.workers, args.threads, args.seeds or 50, args.baselines)
     elif args.step == "runtime":
-        run_runtime(args.seeds)
+        run_runtime(args.seeds, args.methods)
     else:
         merge()
 
