@@ -3,10 +3,10 @@ Optimal-transport (Gaussian) DFI explainer.
 """
 
 import numpy as np
-from typing import Optional, Callable, Any, Tuple
+from typing import Optional, Callable, Any, Dict, Tuple
 from .base import Explainer
 from .. import _validation as check
-from ..results import ExplanationResults
+from ..results import AVERAGINGS, ExplanationResults
 
 
 class OTExplainer(Explainer):
@@ -20,9 +20,19 @@ class OTExplainer(Explainer):
 
     This is the recommended starting point for most use cases with
     continuous data. For non-Gaussian or mixed-type data, prefer
-    :class:`EOTExplainer`. For cross-fitted inference, fit one explainer per
-    fold and pass the held-out contributions to
-    :func:`fdfi.inference.conf_int` with ``n_folds``.
+    :class:`EOTExplainer`. For cross-fitted inference, use
+    :class:`~fdfi.explainers.CrossFitExplainer`.
+
+    Each call scores the counterfactual predictions with both averagings
+    over the replacement draws, from the same draws: ``'cpi'`` applies the
+    loss to every draw, averages the loss differences and multiplies by one
+    half (normalized CPI; with observed responses and squared or Brier loss
+    the orthogonalizing term ``(y - ŷ) * (ŷ - E_b[ŷ_b])`` is added), and
+    ``'scpi'`` (Sobol-CPI) averages the counterfactual predictions first and
+    then applies the loss. Choose one with the ``averaging`` argument of
+    ``results.conf_int()`` and of the getters; the default is ``'cpi'``.
+    With squared-error loss, exact latent independence, and infinitely many
+    draws, the two population scores agree.
 
     Parameters
     ----------
@@ -47,19 +57,6 @@ class OTExplainer(Explainer):
         Seed for the counterfactual draws.  Each call draws from a new stream
         spawned from it, so repeated calls (e.g. on chunks of a test set) are
         independent and the sequence of calls is reproducible.
-    method : {'cpi', 'scpi'}, default='cpi'
-        Counterfactual resampling estimator:
-
-        * ``'cpi'`` – normalized CPI from the FDFI paper: apply the loss to
-          every resample, average the loss differences, and multiply by
-          one half. With observed responses and squared or Brier loss, add
-          the orthogonalizing term ``(y - ŷ) * (ŷ - E_b[ŷ_b])``.
-        * ``'scpi'`` – Sobol-CPI: average counterfactual predictions first,
-          then apply the loss (``L(r, E_b[ŷ_b]) - L(r, ŷ)``).
-
-        With squared-error loss, exact latent independence, and infinitely
-        many resamples, the two population scores agree. The finite-resample
-        SCPI plug-in is generally not identical to CPI.
     verbose : bool, default=False
         Print progress messages during setup and inference.
     compute_diagnostics : bool, default=True
@@ -119,7 +116,6 @@ class OTExplainer(Explainer):
         nsamples: int = 50,
         sampling_method: str = "resample",
         random_state: Optional[int] = 0,
-        method: str = "cpi",
         **kwargs: Any
     ):
         """Initialize the OTExplainer."""
@@ -129,9 +125,6 @@ class OTExplainer(Explainer):
         self.regularize = kwargs.get("regularize", 1e-6)
         self.sampling_method = sampling_method
         self._set_random_state(random_state)
-        self.method = str(method).lower()
-        if self.method not in ("cpi", "scpi"):
-            raise ValueError(f"method must be 'cpi' or 'scpi', got {method!r}")
 
         self._whiten(self.data)
         self._set_pool(self.data)
@@ -165,12 +158,18 @@ class OTExplainer(Explainer):
 
     def _ueifs(
         self, X: np.ndarray, y: Optional[np.ndarray] = None
-    ) -> Tuple[np.ndarray, np.ndarray]:
-        """Per-sample UEIFs ``(ueifs_X, ueifs_Z)`` for ``X``."""
+    ) -> Dict[str, Tuple[np.ndarray, np.ndarray]]:
+        """Per-sample UEIFs of ``X`` for both averagings (see
+        :meth:`Explainer._ueifs`)."""
         Z = (X - self.mean) @ self.L_inv
         y_pred = np.asarray(self._predict(X), dtype=float)
-        ueifs_Z = self._phi_Z(Z, y_pred, self._call_key(), y_true=y)
-        return ueifs_Z @ (self.L ** 2).T, ueifs_Z
+        weights = (self.L ** 2).T
+        return {
+            averaging: (ueifs_Z @ weights, ueifs_Z)
+            for averaging, ueifs_Z in zip(
+                AVERAGINGS, self._phi_Z(Z, y_pred, self._call_key(), y_true=y)
+            )
+        }
 
     def _phi_Z(
         self,
@@ -178,12 +177,13 @@ class OTExplainer(Explainer):
         y_pred: np.ndarray,
         key: int,
         y_true: Optional[np.ndarray] = None,
-    ) -> np.ndarray:
-        """Per-sample uncentered EIF in Z-space via counterfactual resampling.
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Per-sample uncentered EIFs ``(cpi, scpi)`` in Z-space via
+        counterfactual resampling.
 
         For each feature ``j`` the j-th latent coordinate is replaced by
-        independent draws and importance is scored through ``self._loss`` using
-        the CPI/SCPI definition given by ``self.method``. CPI is one half the
+        independent draws and importance is scored through ``self._loss`` with
+        both averagings, from the same draws. CPI is one half the
         average per-resample loss difference; SCPI applies the loss after
         averaging the counterfactual predictions. With the default squared-
         error loss and no ``y_true``, the reference is the baseline prediction.
@@ -191,6 +191,7 @@ class OTExplainer(Explainer):
         """
         n, d = Z.shape
         ueifs_Z = np.zeros((n, d))
+        ueifs_Z_scpi = np.zeros((n, d))
         
         for j in range(d):
 
@@ -218,11 +219,14 @@ class OTExplainer(Explainer):
             y_tilde_all = y_tilde_flat.reshape(self.nsamples, n)
             
             ueifs_Z[:, j] = self._ueif_from_counterfactuals(
-                y_pred, y_tilde_all, method=self.method, y_true=y_true
+                y_pred, y_tilde_all, averaging="cpi", y_true=y_true
+            )
+            ueifs_Z_scpi[:, j] = self._ueif_from_counterfactuals(
+                y_pred, y_tilde_all, averaging="scpi", y_true=y_true
             )
 
         # Return per-sample UEIFs in latent space (no aggregation here)
-        return ueifs_Z
+        return ueifs_Z, ueifs_Z_scpi
 
     def _decode_from_Z(self, Z: np.ndarray) -> np.ndarray:
         """Decode Z to X using the Gaussian OT linear map."""

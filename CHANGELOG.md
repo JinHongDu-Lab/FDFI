@@ -15,16 +15,20 @@
   ``explainer.group_importance()`` were removed; replace
   ``explainer(X); explainer.conf_int(...)`` with
   ``results = explainer(X); results.conf_int(...)``.
-- **CPI and SCPI are named in the results**: ``results.method`` records the
-  importance method, and the summary table shows it (``Method: OTExplainer
-  (CPI)``). For FlowExplainer with ``method='both'``, the getters without a
-  suffix still return CPI and the ``_scpi`` getters SCPI, now also for the
-  pseudo outcomes (``get_ueifs_X_scpi()``, ``get_ueifs_Z_scpi()``).
-  ``results.conf_int()`` tests CPI, and the new ``results.conf_int_scpi()``,
-  with the same arguments, SCPI.
+- **Every explainer computes both averagings**: CPI (apply the loss to each
+  replacement draw, then average) and SCPI (average the counterfactual
+  predictions, then apply the loss) are computed from the same draws in one
+  call, at little extra cost. The getters, ``summary_frame()`` and
+  ``conf_int()`` take ``averaging='cpi'`` (the default) or ``'scpi'``, and
+  the summary table names it (``Method: OTExplainer (CPI)``);
+  ``results.averagings`` lists the averagings held. With the same seed, the
+  values of each averaging equal those of 0.2.1 with ``method='cpi'`` or
+  ``method='scpi'``. **Breaking:** the constructor argument ``method`` was
+  removed (passing it raises ``TypeError``); replace ``method='scpi'`` with
+  ``averaging='scpi'`` in the getters and ``conf_int()``.
 - **``ConfIntResults`` holds all inference results**: one value per feature or
   group is read with the ``get_*()`` methods, and the settings with a single
-  value are in the dictionary ``ci.settings`` (``explainer``, ``method``,
+  value are in the dictionary ``ci.settings`` (``explainer``, ``averaging``,
   ``target``, ``alpha``, ``alternative``, ``multitest_method``, ``margin``,
   ``margin_method``, the rule that set the margin, ``margin_quantile``,
   ``margin_fraction``, ``var_floor_method``, ``var_floor_c``,
@@ -46,7 +50,7 @@
   ``np.array(results.get_phi_X())`` for a writable copy. The explainer
   attributes ``ueifs_X`` and ``ueifs_Z`` were removed; use
   ``results.get_ueifs_X()`` and ``results.get_ueifs_Z()``. ``ConfIntResults``
-  is created by ``results.conf_int()`` or ``fdfi.inference.conf_int()``; its
+  is created by ``results.conf_int()``; its
   constructor now takes ``(data, settings)`` instead of
   ``(data, alpha=, target=)``.
 - **Breaking:** ``ExplanationResults.importance()`` and ``top_features()`` were
@@ -90,11 +94,9 @@
 ### Removed
 - **``Crossfitting``**: the wrapper refitted the model and the resampling
   pool in each fold but fitted the transformation on all rows, so it was not
-  full cross-fitting. Cross-fitted inference is now done with
-  ``fdfi.inference.conf_int``: fit any explainer on the training rows of
-  each fold, stack the contributions of its held-out rows and pass them with
-  ``n_folds=K`` (see the user guide). **Breaking:** ``fdfi.Crossfitting``
-  and ``fdfi.explainers.Crossfitting`` no longer exist.
+  full cross-fitting. It is replaced by ``CrossFitExplainer`` (see Added).
+  **Breaking:** ``fdfi.Crossfitting`` and ``fdfi.explainers.Crossfitting``
+  no longer exist.
 
 ### Added
 - Numeric DataFrames and aligned response Series for OT, EOT and Flow. Feature names follow each result into tables, summaries and
@@ -106,10 +108,17 @@
   inference groups and plots. Reordered columns and misaligned response indices
   now raise errors. Overlapping groups and one-sided intervals remain supported.
 - ``import fdfi`` makes ``fdfi.inference`` available.
-- ``fdfi.inference`` holds the Wald inference shared by explainers.
-  ``fdfi.inference.conf_int(ueifs, ...)`` applies ``conf_int()`` to
-  per-observation contributions computed outside an explainer, with
-  ``n_folds`` for the cross-fitted scale ``sqrt(n (K - 1) / K)``.
+- ``CrossFitExplainer(estimator, explainer_class=OTExplainer, cv=5)``: in
+  each fold it fits a clone of the estimator and builds the explainer
+  (transformation and resampling pool) on the training rows, with its own
+  random stream, and explains the held-out rows. Its results hold both
+  averagings for all rows, and ``conf_int()`` uses the cross-fitted scale
+  ``sqrt(n (K - 1) / K)``. The test sets must partition the rows.
+- ``fdfi.inference`` holds the Wald inference behind ``results.conf_int()``.
+  ``ExplanationResults.from_contributions(ueifs, n_folds=K)`` turns
+  per-observation contributions computed outside the explainers, for example
+  by another importance method, into results whose ``conf_int()`` applies
+  the same tests.
 
 ### Fixed
 - Check evaluation row labels before pairing contributions with feature
@@ -127,7 +136,8 @@
   (invalid escape sequence) when ``fdfi.utils`` is first compiled.
 
 ### Replication
-- The benchmark computes its tests with ``fdfi.inference.conf_int`` (fixed
+- The benchmark computes its tests with
+  ``ExplanationResults.from_contributions(...).conf_int()`` (fixed
   margin 0, one-sided, fixed variance floor of Appendix B) instead of its own
   function, and sets the FDFI resampling pool with ``set_flow()``; the numbers
   are unchanged.

@@ -3,7 +3,7 @@ Flow-based DFI explainer using normalizing flows.
 """
 
 import numpy as np
-from typing import Optional, Union, Callable, Any, Tuple
+from typing import Optional, Union, Callable, Any, Dict, Tuple
 from .base import Explainer
 from .. import _validation as check
 from ..results import ExplanationResults
@@ -13,11 +13,17 @@ class FlowExplainer(Explainer):
     """
     Flow-based DFI explainer using normalizing flows.
     
-    Implements CPI (Conditional Permutation Importance) and 
-    SCPI (Sobol-CPI) methods. Both measure feature importance in Z-space:
+    Each call scores the counterfactual predictions with both averagings,
+    from the same draws, in Z-space:
 
-    - CPI: one half the average per-resample loss difference
-    - SCPI: loss difference after averaging counterfactual predictions
+    - ``'cpi'``: one half the average per-resample loss difference, with the
+      orthogonalizing term for squared or Brier loss when responses are
+      supplied
+    - ``'scpi'`` (Sobol-CPI): loss difference after averaging the
+      counterfactual predictions
+
+    Choose one with the ``averaging`` argument of ``results.conf_int()`` and
+    of the getters; the default is ``'cpi'``.
     
     For L2 loss with independent (disentangled) features, CPI and SCPI give
     similar results. SCPI is related to the Sobol total-order sensitivity index.
@@ -46,13 +52,6 @@ class FlowExplainer(Explainer):
         - 'condperm': Conditional permutation (regress Z_j | Z_{-j})
     permuter : object, optional
         Regressor for conditional permutation method. Defaults to LinearRegression.
-    method : str, default='cpi'
-        The following methods are available.
-
-        - 'cpi': normalized CPI, including the orthogonalizing term for
-          squared or Brier loss when responses are supplied
-        - 'scpi': Sobol-CPI - average predictions before applying the loss
-        - 'both': Compute both CPI and SCPI
     random_state : int, optional
         Seed for the counterfactual draws (``None`` means 0) and the default
         flow training seed.  Each call draws from a new stream spawned from
@@ -82,8 +81,6 @@ class FlowExplainer(Explainer):
         The fitted normalizing flow model.
     Z_full : numpy.ndarray
         Encoded background data in latent space.
-    method : str
-        The importance method being used ('cpi', 'scpi', or 'both').
     
     Examples
     --------
@@ -98,13 +95,10 @@ class FlowExplainer(Explainer):
     >>> X_train = np.random.randn(200, 5)
     >>> X_test = np.random.randn(50, 5)
     >>> 
-    >>> # CPI only (default)
-    >>> explainer = FlowExplainer(model, X_train, method='cpi')
+    >>> explainer = FlowExplainer(model, X_train)
     >>> results = explainer(X_test)
-    >>> 
-    >>> # SCPI (Sobol-CPI - different averaging order)
-    >>> explainer = FlowExplainer(model, X_train, method='scpi')
-    >>> results = explainer(X_test)
+    >>> results.conf_int()                     # CPI averaging (default)
+    >>> results.conf_int(averaging="scpi")     # SCPI averaging
     """
     
     def _repr_lines(self) -> list:
@@ -125,7 +119,6 @@ class FlowExplainer(Explainer):
         nsamples: int = 50,
         sampling_method: str = "resample",
         permuter: Optional[Any] = None,
-        method: str = "cpi",
         random_state: Optional[int] = None,
         verbose: Union[bool, str] = "final",
         compute_diagnostics: bool = True,
@@ -152,7 +145,6 @@ class FlowExplainer(Explainer):
         self.nsamples = nsamples
         self.sampling_method = sampling_method
         self._set_random_state(random_state)
-        self.method = str(method).lower()
         self.verbose = verbose
         self.kwargs = kwargs
         jacobian_mode = kwargs.get("jacobian_mode", "average")
@@ -181,8 +173,6 @@ class FlowExplainer(Explainer):
                 getattr(self, prefix + "atol"),
                 prefix,
             )
-        if self.method not in ("cpi", "scpi", "both"):
-            raise ValueError(f"method must be 'cpi', 'scpi', or 'both', got '{method}'")
         
         # Set up permuter for condperm method
         if permuter is None:
@@ -199,7 +189,7 @@ class FlowExplainer(Explainer):
             if not callable(getattr(flow_model, "sample_batch", None)):
                 raise TypeError("flow_model must implement sample_batch()")
             # The pool is needed only to sample from it or to compute
-            # diagnostics; _ueifs_by_method encodes it on first use.
+            # diagnostics; _ueifs encodes it on first use.
             if self.compute_diagnostics:
                 self.set_flow(flow_model)
         elif fit_flow and data is not None:
@@ -580,21 +570,22 @@ class FlowExplainer(Explainer):
             # Normalized CPI: average per-resample loss differences, then / 2.
             #   φ_j^CPI = 0.5 E_b[L(r, Ỹ) - L(r, y)]
             ueifs_cpi[:, j] = self._ueif_from_counterfactuals(
-                y, y_tilde, method="cpi", y_true=y_true
+                y, y_tilde, averaging="cpi", y_true=y_true
             )
             
             # SCPI (Sobol-CPI): average predictions before applying the loss.
             #   φ_j^SCPI = L(r, E_b[Ỹ]) - L(r, y)
             ueifs_scpi[:, j] = self._ueif_from_counterfactuals(
-                y, y_tilde, method="scpi", y_true=y_true
+                y, y_tilde, averaging="scpi", y_true=y_true
             )
         
         return ueifs_cpi, ueifs_scpi
     
-    def _ueifs_by_method(
+    def _ueifs(
         self, X: np.ndarray, y: Optional[np.ndarray] = None
-    ) -> dict:
-        """Per-sample ``(ueifs_X, ueifs_Z)`` of CPI and SCPI, keyed by method."""
+    ) -> Dict[str, Tuple[np.ndarray, np.ndarray]]:
+        """Per-sample UEIFs of ``X`` for both averagings (see
+        :meth:`Explainer._ueifs`)."""
         if self.sampling_method == "condperm" and X.shape[1] < 2:
             raise ValueError("sampling_method='condperm' requires at least 2 features")
         if self.sampling_method == "resample" and self.Z_full is None:
@@ -630,13 +621,6 @@ class FlowExplainer(Explainer):
             "scpi": (to_X(ueifs_scpi), ueifs_scpi),
         }
 
-    def _ueifs(
-        self, X: np.ndarray, y: Optional[np.ndarray] = None
-    ) -> Tuple[np.ndarray, np.ndarray]:
-        """Per-sample UEIFs ``(ueifs_X, ueifs_Z)`` of ``self.method`` (CPI for
-        ``'both'``)."""
-        return self._ueifs_by_method(X, y)["scpi" if self.method == "scpi" else "cpi"]
-
     def __call__(
         self, X: np.ndarray, y: Optional[np.ndarray] = None, **kwargs: Any
     ) -> ExplanationResults:
@@ -658,34 +642,6 @@ class FlowExplainer(Explainer):
         -------
         ExplanationResults
             Result with ``get_*()`` accessors, ``summary_frame()`` and
-            ``conf_int()``. Contains:
-            - phi_Z: Z-space importance (d,) - CPI or SCPI depending on method
-            - std_Z: Standard deviation (d,)
-            - se_Z: Standard error (d,)
-            - phi_X: X-space importance (d,) - transformed via Jacobian
-            - std_X: Standard deviation (d,)
-            - se_X: Standard error (d,)
-            - ueifs_X, ueifs_Z: pseudo outcomes of each observation (n, d)
-            When method='both', these are CPI, and the SCPI fields have the
-            suffix ``_scpi`` (``get_phi_X_scpi()``, ...).
+            ``conf_int()``, holding both averagings (see the class docstring).
         """
-        if self.method != "both":
-            return self._explain(X, y)
-        index = X.index if hasattr(X, "columns") else None
-        X, y, names = self._evaluation(X, y)
-        ueifs = self._ueifs_by_method(X, y)
-        results = {}
-        for method, suffix in (("cpi", ""), ("scpi", "_scpi")):
-            fields = self._moments(*ueifs[method])
-            fields.update(ueifs_X=ueifs[method][0], ueifs_Z=ueifs[method][1])
-            results.update({f"{k}{suffix}": v for k, v in fields.items()})
-        n = X.shape[0]
-        self._last_n = n
-        return ExplanationResults(
-            results,
-            explainer_name=type(self).__name__,
-            n=n,
-            method="both",
-            feature_names=names,
-            evaluation_index=index,
-        )
+        return self._explain(X, y)

@@ -6,7 +6,8 @@ import pytest
 
 from fdfi import losses, plots, utils
 from fdfi.explainers import EOTExplainer, FlowExplainer, OTExplainer
-from fdfi.inference import conf_int, wald_inference
+from fdfi.inference import wald_inference
+from ._helpers import conf_int
 from fdfi.results import ConfIntResults, ExplanationResults
 
 X = np.random.default_rng(12).normal(size=(20, 5))
@@ -103,7 +104,6 @@ def test_response_validation_before_work(bad):
         (FlowExplainer, {"flow_solver_rtol": -1}),
         (FlowExplainer, {"flow_solver_method": ""}),
         (FlowExplainer, {"diagnostics_solver_atol": np.nan}),
-        (FlowExplainer, {"method": None}),
         (FlowExplainer, {"flow_training_seed": -1}),
     ],
 )

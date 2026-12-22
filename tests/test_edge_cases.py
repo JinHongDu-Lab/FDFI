@@ -51,14 +51,13 @@ def test_evaluation_index_and_plot_pairs(frame, path):
             num_steps=2,
             device="cpu",
             verbose=False,
-            method="both" if path == "both" else "scpi",
         )
     exp = cls(predict, bg, nsamples=3, compute_diagnostics=False, **kw)
     r = exp(ev, y=ev["age"])
     check_plots(r, ev)
     if path == "both":
-        assert r.get_ueifs_X_scpi().shape == ev.shape
-        assert r.conf_int_scpi().names == list(ev)
+        assert r.get_ueifs_X("scpi").shape == ev.shape
+        assert r.conf_int(averaging="scpi").names == list(ev)
     # A later call, a changed caller-owned index and edits to a returned
     # index must not rewrite the identity of the earlier contributions.
     labels = ev.index.copy(deep=True)

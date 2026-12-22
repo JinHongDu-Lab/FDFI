@@ -73,21 +73,22 @@ Result containers are plain classes. Read values through methods such as
 ``results.get_phi_X()``, ``results.get_se_Z()``, ``ci.get_score()`` and
 ``ci.get_pvalue()``. ``ci.get_ci()`` returns the ``(lower, upper)`` arrays,
 ``ci.get_ci_lower()`` and ``ci.get_ci_upper()`` one of them.
-``results.method`` records the importance method (``'cpi'`` or ``'scpi'``).
-For FlowExplainer with ``method='both'`` the results hold both: fields
-without a suffix are CPI, and the SCPI fields have the suffix ``_scpi``
-(``get_phi_X()`` and ``get_phi_X_scpi()``, ``get_ueifs_X()`` and
-``get_ueifs_X_scpi()``, and so on). ``conf_int()`` then tests CPI, and
-``conf_int_scpi()``, with the same arguments, SCPI:
+Every explainer scores the counterfactual predictions with both averagings
+over the replacement draws, from the same draws: ``'cpi'`` applies the loss
+to each draw and averages (normalized CPI), and ``'scpi'`` averages the
+counterfactual predictions and then applies the loss (Sobol-CPI). The
+getters, ``summary_frame()`` and ``conf_int()`` take ``averaging='cpi'``
+(the default) or ``'scpi'``:
 
 .. code-block:: python
 
-   rb = FlowExplainer(model, X_train, method="both")(X_test)
-   rb.conf_int(alternative="greater")                   # CPI
-   rb.conf_int_scpi(alternative="greater")              # SCPI
+   results = explainer(X_test, y=y_test)
+   results.get_phi_X(), results.get_phi_X(averaging="scpi")
+   results.conf_int(alternative="greater")                     # CPI
+   results.conf_int(alternative="greater", averaging="scpi")   # SCPI
 
 ``ci.names`` lists original labels (or indices), latent coordinates or group names. ``ci.settings`` holds
-the settings with a single value: ``explainer``, ``method``, ``target``,
+the settings with a single value: ``explainer``, ``averaging``, ``target``,
 ``alpha``, ``alternative``, ``multitest_method``, ``margin``,
 ``margin_method`` (the rule that set the margin), ``margin_quantile``,
 ``margin_fraction``, ``var_floor_method``, ``var_floor_c``,
@@ -213,7 +214,6 @@ epsilon and the CPI or SCPI scores.
        X_background,
        auto_epsilon=True,           # Adaptive regularization
        n_eta=10,                    # Coupling draws for the latent regression
-       method="scpi",               # One coupling draw per replicate
    )
    results = explainer(X_test)
 
@@ -268,7 +268,7 @@ package's CPI.
    :special-members: __init__, __call__
    :show-inheritance:
 
-**Example with CPI (default):**
+**Example:**
 
 .. code-block:: python
 
@@ -278,7 +278,6 @@ package's CPI.
        model.predict,
        X_background,
        fit_flow=True,           # Fit normalizing flow during init
-       method='cpi',            # CPI (default)
        num_steps=200,           # Flow training iterations
        nsamples=50,             # Monte Carlo samples
        random_state=42,
@@ -286,26 +285,8 @@ package's CPI.
    results = explainer(X_test)
 
    print("Z-space importance (CPI):", results.get_phi_Z())
-   print("Confidence intervals:")
+   print("Z-space importance (SCPI):", results.get_phi_Z(averaging="scpi"))
    ci = results.conf_int(alpha=0.05, target="Z")
-
-**Example with SCPI (Sobol-CPI):**
-
-.. code-block:: python
-
-   from fdfi.explainers import FlowExplainer
-
-   explainer = FlowExplainer(
-       model.predict,
-       X_background,
-       fit_flow=True,
-       method='scpi',           # SCPI (Sobol-CPI)
-       num_steps=200,
-       nsamples=50,
-   )
-   results = explainer(X_test)
-
-   print("Importance (SCPI):", results.get_phi_Z())
 
 **Using external flow models:**
 
@@ -332,12 +313,16 @@ DFIExplainer Alias
 
    Alias for :class:`OTExplainer`.
 
-Cross-Fitted Inference
-----------------------
+Cross-Fitted Inference (CrossFitExplainer)
+------------------------------------------
 
-Fit an explainer on the training rows of each fold and pass the stacked
-held-out contributions to :func:`fdfi.inference.conf_int` with
-``n_folds=K``; see :ref:`cross-fitting`.
+``CrossFitExplainer`` fits the model, the transformation and the
+resampling pool on the training rows of each fold and explains the held-out
+rows; see :ref:`cross-fitting`.
+
+.. autoclass:: fdfi.explainers.CrossFitExplainer
+   :members:
+   :special-members: __call__
 
 Group Importance
 ----------------

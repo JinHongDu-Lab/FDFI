@@ -11,6 +11,47 @@ import numpy as np
 
 from . import _validation as check
 
+#: The two averagings of the counterfactual losses over the replacement
+#: draws: 'cpi' applies the loss to each draw and averages (normalized CPI),
+#: 'scpi' averages the counterfactual predictions and applies the loss
+#: (Sobol-CPI).
+AVERAGINGS = ("cpi", "scpi")
+
+
+def _suffix(averaging: str) -> str:
+    """Field-name suffix of an averaging: none for 'cpi', '_scpi' for 'scpi'."""
+    return "" if averaging == "cpi" else "_scpi"
+
+
+def contribution_fields(contributions: Dict[str, Tuple], n_folds: int = 1) -> Dict[str, Any]:
+    """Estimates, standard deviations, standard errors and contributions.
+
+    ``contributions`` maps an averaging to ``(ueifs_X, ueifs_Z)``, either of
+    which may be None. The estimate is the mean of each column; the standard
+    error divides its standard deviation by ``sqrt(n)``, or by
+    ``sqrt(n (K - 1) / K)`` for rows held out from ``K = n_folds`` folds.
+    """
+    out = {}
+    for averaging, spaces in contributions.items():
+        for space, ueifs in zip("XZ", spaces):
+            if ueifs is None:
+                continue
+            ueifs = np.asarray(ueifs, dtype=float)
+            n = ueifs.shape[0]
+            root_n = np.sqrt(n)
+            if n_folds > 1:
+                root_n *= np.sqrt((n_folds - 1) / n_folds)
+            key = f"{space}{_suffix(averaging)}"
+            out[f"phi_{key}"] = np.mean(ueifs, axis=0)
+            out[f"std_{key}"] = np.std(ueifs, axis=0)
+            # A standard error needs at least two observations.
+            out[f"se_{key}"] = (
+                np.std(ueifs, axis=0, ddof=1) / root_n
+                if n >= 2 else np.full(ueifs.shape[1], np.nan)
+            )
+            out[f"ueifs_{key}"] = ueifs
+    return out
+
 
 def _require_pandas():
     try:
@@ -71,13 +112,15 @@ class ExplanationResults(_ResultBase):
     ``get_phi_X()``, ``get_se_X()`` and ``get_std_X()`` in X-space, or the
     corresponding ``*_Z()`` methods in latent space, and the observation-level
     pseudo outcomes (uncentered UEIFs, one row per explained observation)
-    with ``get_ueifs_X()`` and ``get_ueifs_Z()``. ``method`` records whether
-    they are CPI or SCPI.
+    with ``get_ueifs_X()`` and ``get_ueifs_Z()``.
 
-    For FlowExplainer with ``method='both'`` the results hold both: fields
-    without a suffix are CPI, and the SCPI fields have the suffix ``_scpi``
-    (``get_phi_X()`` and ``get_phi_X_scpi()``, and so on). :meth:`conf_int`
-    then tests CPI and :meth:`conf_int_scpi` SCPI.
+    The results of an explainer hold both averagings of the counterfactual
+    losses over the replacement draws, computed from the same draws:
+    ``'cpi'`` (normalized CPI, the default) and ``'scpi'`` (Sobol-CPI). The
+    getters, :meth:`summary_frame` and :meth:`conf_int` take
+    ``averaging='cpi'`` or ``'scpi'``; ``averagings`` lists those available.
+    ``n_folds`` is the number of cross-fitting folds the rows were held out
+    from (1 when not cross-fitted, see :class:`~fdfi.explainers.CrossFitExplainer`).
 
     Inference is computed from the object itself: :meth:`conf_int` gives
     confidence intervals and tests, and its ``summary()`` a formatted table.
@@ -97,11 +140,10 @@ class ExplanationResults(_ResultBase):
     >>> r1.conf_int(groups={"x0x1": [0, 1], "x2": [2]})
     >>> print(r2.conf_int(multitest_method="fdr_bh").summary())
 
-    With ``method='both'``:
+    Both averagings:
 
-    >>> rb = FlowExplainer(model, X_train, method="both")(X_test)
-    >>> rb.get_phi_X(), rb.get_phi_X_scpi()      # CPI, SCPI
-    >>> rb.conf_int(), rb.conf_int_scpi()        # CPI, SCPI
+    >>> r1.get_phi_X(), r1.get_phi_X(averaging="scpi")
+    >>> r1.conf_int(), r1.conf_int(averaging="scpi")
     """
 
     def __init__(
@@ -109,14 +151,17 @@ class ExplanationResults(_ResultBase):
         data: Dict[str, Any],
         explainer_name: str = "",
         n: Optional[int] = None,
-        method: Optional[str] = None,
+        averagings: Sequence[str] = (),
         feature_names: Optional[Sequence] = None,
         evaluation_index=None,
+        n_folds: int = 1,
     ):
         if n is not None:
             check.integer(n, "n")
-        if method is not None:
-            check.choice(method, "method", ("cpi", "scpi", "both"))
+        check.integer(n_folds, "n_folds")
+        averagings = tuple(averagings)
+        for averaging in averagings:
+            check.choice(averaging, "averaging", AVERAGINGS)
         # Incomplete records remain printable for diagnostics.
         values = data.get("phi_X")
         if values is not None and (np.ndim(values) != 1 or not len(values)):
@@ -148,9 +193,12 @@ class ExplanationResults(_ResultBase):
             self._evaluation_index = index
         self.explainer_name = explainer_name
         self.n = n
-        #: Importance method of the fields: 'cpi', 'scpi', 'both' (CPI, and
-        #: SCPI in the fields named ``*_scpi``) or None when not recorded.
-        self.method = method
+        #: Averagings held: ('cpi', 'scpi') for the results of an explainer,
+        #: () for contributions of a single kind (see from_contributions).
+        self.averagings = averagings
+        #: Number of cross-fitting folds the rows were held out from (1 when
+        #: not cross-fitted); standard errors use sqrt(n (K-1)/K) when K > 1.
+        self.n_folds = n_folds
 
     @property
     def evaluation_index(self):
@@ -159,69 +207,54 @@ class ExplanationResults(_ResultBase):
             return self._evaluation_index.copy(deep=True)
         return None
 
-    def get_phi_X(self) -> np.ndarray:
-        """Return original-space importance estimates."""
-        return self._data["phi_X"]
+    def _averaging(self, averaging: str) -> str:
+        """Check ``averaging`` against the averagings these results hold."""
+        check.choice(averaging, "averaging", AVERAGINGS)
+        if averaging != "cpi" and averaging not in self.averagings:
+            raise ValueError(
+                f"These results hold no averaging={averaging!r} contributions"
+                + (
+                    "; they hold contributions of a single kind (from_contributions)."
+                    if not self.averagings else "."
+                )
+            )
+        return averaging
 
-    def get_phi_Z(self) -> np.ndarray:
-        """Return latent-space importance estimates."""
-        return self._data["phi_Z"]
+    def _field(self, name: str, averaging: str = "cpi"):
+        """The field ``name`` of ``averaging``; a missing field raises KeyError."""
+        return self._data[name + _suffix(self._averaging(averaging))]
 
-    def get_se_X(self) -> np.ndarray:
-        """Return original-space standard errors."""
-        return self._data["se_X"]
+    def get_phi_X(self, averaging: str = "cpi") -> np.ndarray:
+        """Return original-space importance estimates, for ``averaging`` 'cpi' or 'scpi'."""
+        return self._field("phi_X", averaging)
 
-    def get_se_Z(self) -> np.ndarray:
-        """Return latent-space standard errors."""
-        return self._data["se_Z"]
+    def get_phi_Z(self, averaging: str = "cpi") -> np.ndarray:
+        """Return latent-space importance estimates, for ``averaging`` 'cpi' or 'scpi'."""
+        return self._field("phi_Z", averaging)
 
-    def get_std_X(self) -> np.ndarray:
-        """Return original-space per-sample standard deviations."""
-        return self._data["std_X"]
+    def get_se_X(self, averaging: str = "cpi") -> np.ndarray:
+        """Return original-space standard errors, for ``averaging`` 'cpi' or 'scpi'."""
+        return self._field("se_X", averaging)
 
-    def get_std_Z(self) -> np.ndarray:
-        """Return latent-space per-sample standard deviations."""
-        return self._data["std_Z"]
+    def get_se_Z(self, averaging: str = "cpi") -> np.ndarray:
+        """Return latent-space standard errors, for ``averaging`` 'cpi' or 'scpi'."""
+        return self._field("se_Z", averaging)
 
-    def get_ueifs_X(self) -> np.ndarray:
-        """Return original-space pseudo outcomes, shape (n, d)."""
-        return self._data["ueifs_X"]
+    def get_std_X(self, averaging: str = "cpi") -> np.ndarray:
+        """Return original-space per-sample standard deviations, for ``averaging`` 'cpi' or 'scpi'."""
+        return self._field("std_X", averaging)
 
-    def get_ueifs_Z(self) -> np.ndarray:
-        """Return latent-space pseudo outcomes, shape (n, d)."""
-        return self._data["ueifs_Z"]
+    def get_std_Z(self, averaging: str = "cpi") -> np.ndarray:
+        """Return latent-space per-sample standard deviations, for ``averaging`` 'cpi' or 'scpi'."""
+        return self._field("std_Z", averaging)
 
-    def get_phi_X_scpi(self) -> np.ndarray:
-        """Return original-space SCPI importance estimates for method='both'."""
-        return self._data["phi_X_scpi"]
+    def get_ueifs_X(self, averaging: str = "cpi") -> np.ndarray:
+        """Return original-space pseudo outcomes, shape (n, d), for ``averaging`` 'cpi' or 'scpi'."""
+        return self._field("ueifs_X", averaging)
 
-    def get_phi_Z_scpi(self) -> np.ndarray:
-        """Return latent-space SCPI importance estimates for method='both'."""
-        return self._data["phi_Z_scpi"]
-
-    def get_se_X_scpi(self) -> np.ndarray:
-        """Return original-space SCPI standard errors for method='both'."""
-        return self._data["se_X_scpi"]
-
-    def get_se_Z_scpi(self) -> np.ndarray:
-        """Return latent-space SCPI standard errors for method='both'."""
-        return self._data["se_Z_scpi"]
-
-    def get_std_X_scpi(self) -> np.ndarray:
-        """Return original-space SCPI per-sample standard deviations for method='both'."""
-        return self._data["std_X_scpi"]
-
-    def get_std_Z_scpi(self) -> np.ndarray:
-        """Return latent-space SCPI per-sample standard deviations for method='both'."""
-        return self._data["std_Z_scpi"]
-
-    def get_ueifs_X_scpi(self) -> np.ndarray:
-        """Return original-space SCPI pseudo outcomes, shape (n, d) for method='both'."""
-        return self._data["ueifs_X_scpi"]
-
-    def get_ueifs_Z_scpi(self) -> np.ndarray:
-        """Return latent-space SCPI pseudo outcomes, shape (n, d) for method='both'."""
-        return self._data["ueifs_Z_scpi"]
+    def get_ueifs_Z(self, averaging: str = "cpi") -> np.ndarray:
+        """Return latent-space pseudo outcomes, shape (n, d), for ``averaging`` 'cpi' or 'scpi'."""
+        return self._field("ueifs_Z", averaging)
 
     @property
     def n_features(self) -> int:
@@ -241,16 +274,18 @@ class ExplanationResults(_ResultBase):
         target: str = "X",
         feature_names: Optional[Sequence[str]] = None,
         sort: bool = False,
+        averaging: str = "cpi",
     ):
         """
         Return importance estimates as a :class:`pandas.DataFrame` with
-        columns ``estimate``, ``se`` and ``std``, one row per feature.
+        columns ``estimate``, ``se`` and ``std``, one row per feature, for
+        ``averaging`` 'cpi' (default) or 'scpi'.
         """
         pd = _require_pandas()
         t = self._check_target(target)
-        phi = self._data[f"phi_{t}"]
-        se = self._data[f"se_{t}"]
-        std = self._data[f"std_{t}"]
+        phi = self._field(f"phi_{t}", averaging)
+        se = self._field(f"se_{t}", averaging)
+        std = self._field(f"std_{t}", averaging)
         check.boolean(sort, "sort")
         feature_names = (
             check.labels(feature_names, len(phi)) or self._names(t) or range(len(phi))
@@ -282,6 +317,7 @@ class ExplanationResults(_ResultBase):
         margin_fraction: float = 0.01,
         alternative: str = "two-sided",
         verbose: bool = False,
+        averaging: str = "cpi",
     ) -> "ConfIntResults":
         """
         Compute confidence intervals and significance statistics for feature importance.
@@ -358,6 +394,11 @@ class ExplanationResults(_ResultBase):
             ``phi_u - m``.
         verbose : bool, default=False
             Whether to print debug information.
+        averaging : {'cpi', 'scpi'}, default='cpi'
+            Averaging of the counterfactual losses over the replacement
+            draws: 'cpi' applies the loss to each draw and averages
+            (normalized CPI), 'scpi' averages the counterfactual predictions
+            and then applies the loss (Sobol-CPI).
 
         Returns
         -------
@@ -379,6 +420,9 @@ class ExplanationResults(_ResultBase):
         from .inference import group_contributions, relative_margin, wald_inference
 
         target = self._check_target(target)
+        suffix = _suffix(self._averaging(averaging))
+        if f"phi_{target}" not in self._data:
+            raise ValueError(f"These results hold no {target}-space estimates.")
         check.boolean(threshold_null, "threshold_null")
         n = self.n or 0
         if n < 2:
@@ -388,7 +432,7 @@ class ExplanationResults(_ResultBase):
             # Group standard errors and the relative margin need the pseudo
             # outcomes of each observation.
             try:
-                ueifs = self._data[f"ueifs_{target}"]
+                ueifs = self._data[f"ueifs_{target}{suffix}"]
             except KeyError as exc:
                 reason = "These results hold no pseudo outcomes of each observation."
                 if groups is None:
@@ -398,6 +442,8 @@ class ExplanationResults(_ResultBase):
                     )
                 raise ValueError(reason) from exc
             root_n = np.sqrt(ueifs.shape[0])
+            if self.n_folds > 1:
+                root_n *= np.sqrt((self.n_folds - 1) / self.n_folds)
         if groups is not None:
             names, units = group_contributions(
                 ueifs,
@@ -409,8 +455,8 @@ class ExplanationResults(_ResultBase):
             se_raw = units.std(axis=0, ddof=1) / root_n
         else:
             names = None
-            phi_hat = self._data[f"phi_{target}"]
-            se_raw = self._data[f"se_{target}"]
+            phi_hat = self._data[f"phi_{target}{suffix}"]
+            se_raw = self._data[f"se_{target}{suffix}"]
             units = ueifs if margin_method == "relative" else None
         if margin_method == "relative":
             relative = relative_margin(ueifs, units, margin_fraction, root_n)
@@ -436,32 +482,65 @@ class ExplanationResults(_ResultBase):
             relative=relative,
         )
         ci.settings["explainer"] = self.explainer_name
-        ci.settings["method"] = "cpi" if self.method == "both" else self.method
+        ci.settings["averaging"] = averaging if self.averagings else None
         if groups is not None:
             ci.settings["threshold_null"] = threshold_null
         return ci
 
-    def conf_int_scpi(self, *args: Any, **kwargs: Any) -> "ConfIntResults":
-        """
-        Compute the inference of :meth:`conf_int` for SCPI.
+    @classmethod
+    def from_contributions(
+        cls,
+        ueifs: np.ndarray,
+        n_folds: int = 1,
+        feature_names: Optional[Sequence] = None,
+        evaluation_index=None,
+        name: str = "",
+    ) -> "ExplanationResults":
+        """Results from per-observation contributions computed elsewhere.
 
-        Available for the results of FlowExplainer with ``method='both'``.
-        Takes the same arguments as :meth:`conf_int`.
+        For contributions of a feature-importance method outside the
+        explainers of this package, so that they are tested with the same
+        :meth:`conf_int`. The estimate of a feature is the mean of its
+        column. The results hold one kind of contributions, in the original
+        space only.
+
+        Parameters
+        ----------
+        ueifs : numpy.ndarray of shape (n, d)
+            Per-observation contributions (uncentered UEIFs); finite, with
+            ``n >= 2``.
+        n_folds : int, default=1
+            Number of cross-fitting folds the rows were held out from; with
+            ``K > 1``, standard errors use ``sqrt(n (K - 1) / K)``.
+        feature_names : sequence of str, optional
+            One name per column; by default the columns of a data frame.
+        evaluation_index : sequence, optional
+            One label per row; by default the index of a data frame.
+        name : str, default=''
+            Name of the method, shown in summaries.
+
+        Examples
+        --------
+        >>> results = ExplanationResults.from_contributions(ueifs, n_folds=2)
+        >>> results.conf_int(alternative="greater").summary()
         """
-        if self.method != "both":
-            raise ValueError(
-                "conf_int_scpi() needs the results of FlowExplainer(method='both')"
-            )
-        fields = ("phi_X", "se_X", "phi_Z", "se_Z", "ueifs_X", "ueifs_Z")
-        scpi = ExplanationResults(
-            {field: self._data[f"{field}_scpi"] for field in fields},
-            explainer_name=self.explainer_name,
-            n=self.n,
-            method="scpi",
-            feature_names=self.feature_names,
-            evaluation_index=self._evaluation_index,
+        if hasattr(ueifs, "columns"):
+            if feature_names is None:
+                feature_names = check.columns(ueifs, "ueifs")
+            if evaluation_index is None:
+                evaluation_index = ueifs.index
+        ueifs = check.matrix(ueifs, "ueifs")
+        if ueifs.shape[0] < 2:
+            raise ValueError("ueifs needs at least two rows")
+        check.integer(n_folds, "n_folds")
+        return cls(
+            contribution_fields({"cpi": (ueifs, None)}, n_folds=n_folds),
+            explainer_name=name,
+            n=ueifs.shape[0],
+            feature_names=feature_names,
+            evaluation_index=evaluation_index,
+            n_folds=n_folds,
         )
-        return scpi.conf_int(*args, **kwargs)
 
     def __repr__(self) -> str:
         try:
@@ -469,11 +548,11 @@ class ExplanationResults(_ResultBase):
             meta = []
             if getattr(self, "explainer_name", ""):
                 meta.append(self.explainer_name)
-            method = getattr(self, "method", None)
-            if method == "both":
-                meta.append("CPI and SCPI")
-            elif method:
-                meta.append(method.upper())
+            averagings = getattr(self, "averagings", ())
+            if averagings:
+                meta.append(" and ".join(a.upper() for a in averagings))
+            if getattr(self, "n_folds", 1) > 1 and "fold" not in self.explainer_name:
+                meta.append(f"{self.n_folds} folds")
             if getattr(self, "n", None) is not None:
                 meta.append(f"n = {self.n} samples")
             if "phi_X" in self._data:
@@ -482,7 +561,7 @@ class ExplanationResults(_ResultBase):
             lines.append(self._repr_getters())
             if "phi_X" in self._data and "se_X" in self._data:
                 k = min(5, self.n_features)
-                label = ", CPI" if method == "both" else ""
+                label = ", CPI" if len(averagings) > 1 else ""
                 lines.append(f"  Top {k} features (X-space{label}):")
                 phi, se = self._data["phi_X"], self._data["se_X"]
                 for j in np.argsort(-phi, kind="stable")[:k]:
@@ -493,10 +572,10 @@ class ExplanationResults(_ResultBase):
             lines.append(
                 "  Use .summary_frame() for the full table; .conf_int() for inference."
             )
-            if method == "both":
+            if len(averagings) > 1:
                 lines.append(
-                    "  These are for CPI; for SCPI use the _scpi getters and "
-                    ".conf_int_scpi()."
+                    "  These are for CPI; pass averaging='scpi' to the getters, "
+                    "summary_frame() and conf_int() for SCPI."
                 )
             return "\n".join(lines)
         except Exception:
@@ -518,7 +597,7 @@ class ConfIntResults(_ResultBase):
     when the object is created and are read-only.
 
     The dictionary ``settings`` holds the settings with a single value:
-    ``explainer``, ``method`` ('cpi' or 'scpi'), ``target``, ``alpha``,
+    ``explainer``, ``averaging`` ('cpi' or 'scpi'; None for contributions from ``from_contributions``), ``target``, ``alpha``,
     ``alternative``, ``multitest_method``, ``margin`` (the ``m`` of
     ``H0: phi <= m``), ``margin_method`` (the rule that set it: 'relative',
     'fixed', 'gap' or 'mixture'), ``margin_quantile``, ``margin_fraction``
@@ -682,8 +761,8 @@ class ConfIntResults(_ResultBase):
             n_sig = int(np.sum(np.asarray(self.get_reject_null())))
             meta = []
             settings = self.settings
-            if settings["method"]:
-                meta.append(settings["method"].upper())
+            if settings.get("averaging"):
+                meta.append(settings["averaging"].upper())
             if settings["target"] is not None:
                 meta.append(f"target {settings['target']}")
             meta.append(f"alpha = {settings['alpha']}")
@@ -821,7 +900,7 @@ class FeatureImportanceSummary:
         s = self._ci.settings
         lines = []
         if s["explainer"]:  # None for contributions from outside an explainer
-            method = f" ({s['method'].upper()})" if s["method"] else ""
+            method = f" ({s['averaging'].upper()})" if s.get("averaging") else ""
             lines.append(f"Method: {s['explainer']}{method}")
         lines += [
             f"Number of units: {len(self._ci.names)}",

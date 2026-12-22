@@ -20,7 +20,7 @@ FDFI (Flow-Disentangled Feature Importance) is a Python module that provides int
 
 - 🎯 **Three explainer variants**, all model-agnostic and sharing one API:
   `OTExplainer` (Gaussian OT), `EOTExplainer` (a Gaussian approximation to entropic OT), and `FlowExplainer` (flow matching)
-- 🔁 **Cross-fitted inference**: `fdfi.inference.conf_int(ueifs, n_folds=K)` takes the held-out contributions of one explainer per fold
+- 🔁 **Cross-fitted inference**: `CrossFitExplainer` fits the model, the transformation and the resampling pool in each fold
 - 📊 **Rich Visualizations**: Summary, waterfall, force, and dependence plots
 - 🔧 **Easy to Use**: Simple API similar to SHAP
 - 🧪 **Statistical Inference**: Confidence intervals and multiple testing correction (FDR/FWER)
@@ -191,7 +191,6 @@ explainer = EOTExplainer(
     epsilon=0.1,                 # or auto_epsilon=True to choose epsilon from the data
     n_eta=10,                    # coupling draws for the latent regression
     sampling_method="resample",  # 'resample', 'permutation', or 'normal'
-    method="cpi",                # 'cpi' or 'scpi'
     loss="squared_error",
 )
 results = explainer(X_test)
@@ -199,7 +198,7 @@ results = explainer(X_test)
 
 ## Flow-DFI with FlowExplainer
 
-`FlowExplainer` learns a nonlinear map by flow matching, supporting both CPI (Conditional Permutation Importance) and SCPI (Sobol-CPI):
+`FlowExplainer` learns a nonlinear map by flow matching. Every explainer computes both averagings of the counterfactual losses, CPI (Conditional Permutation Importance) and SCPI (Sobol-CPI), from the same draws; choose one with `averaging="cpi"` (default) or `"scpi"` in `results.conf_int()` and the getters:
 
 - **CPI**: Half the average per-resample loss difference:
   $\frac12 E_b[L(Y,f(\tilde X_b))-L(Y,f(X))]$.
@@ -215,12 +214,10 @@ $2\,\widehat\phi^{CPI}=\widehat\phi^{SCPI}+\mathrm{Var}_b[f(\tilde X_b)]$.
 ```python
 from fdfi.explainers import FlowExplainer
 
-# Create explainer with CPI (default)
 explainer = FlowExplainer(
     model.predict,
     X_background,
     fit_flow=True,
-    method='cpi',     # 'cpi', 'scpi', or 'both'
     num_steps=200,    # flow training steps
     nsamples=50,      # counterfactual samples
     sampling_method='resample',  # 'resample', 'permutation', 'normal', 'condperm'
@@ -230,8 +227,9 @@ results = explainer(X_test)
 # results.get_phi_Z(): Z-space importance
 # results.get_phi_X(): same as phi_Z (Z-space methods)
 
-# Confidence intervals
+# Confidence intervals, CPI and SCPI
 ci = results.conf_int(alpha=0.05, target="Z", alternative="two-sided")
+ci_scpi = results.conf_int(alpha=0.05, target="Z", averaging="scpi")
 ```
 
 ### Explainer diagnostics

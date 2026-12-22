@@ -62,7 +62,7 @@ def test_gap_margin_ignores_nan_scores():
 
 def test_ot_rejects_unknown_method_at_construction():
     X, _ = _linear_data()
-    with pytest.raises(ValueError, match="method"):
+    with pytest.raises(TypeError, match="method was removed"):
         OTExplainer(_model, X, method="loco")
 
 

@@ -181,10 +181,10 @@ Why is EOTExplainer slower than OTExplainer?
 
 Both use closed-form Gaussian maps, but the entropic coupling is random, so
 EOTExplainer averages the model over draws from the coupling.  For the squared
-error ``method="cpi"`` costs about twice as many model evaluations as
-OTExplainer, and ``n_eta`` times as many for other losses.
-``method="scpi"`` uses one draw per counterfactual replicate and costs about
-the same as OTExplainer.
+error the CPI averaging uses two draws per counterfactual replicate, about
+twice as many model evaluations as OTExplainer, and ``n_eta`` draws for other
+losses. The SCPI averaging reuses the first draw, so computing both adds
+little.
 
 Troubleshooting
 ---------------

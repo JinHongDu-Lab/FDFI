@@ -99,7 +99,7 @@ class TestConfIntResults:
         phi = results.get_phi_X()
         # The default margin is 1% of the total importance, without a floor.
         assert ci.settings == {
-            "explainer": "OTExplainer", "method": "cpi", "target": "X",
+            "explainer": "OTExplainer", "averaging": "cpi", "target": "X",
             "alpha": 0.05, "alternative": "two-sided", "multitest_method": None,
             "margin": pytest.approx(0.01 * phi[phi >= 0].sum()),
             "margin_method": "relative", "margin_quantile": 0.95,
@@ -117,7 +117,7 @@ class TestConfIntResults:
         assert ci.settings["margin_fraction"] is None
 
     def test_settings_record_threshold_null_for_groups(self, fitted_ot):
-        from fdfi.inference import conf_int
+        from ._helpers import conf_int
 
         _, results = fitted_ot
         groups = {"a": [0, 1], "b": [2]}
@@ -220,17 +220,17 @@ class TestInferenceOnResults:
         assert "get_ueifs_X()" in repr(results)
         assert ".conf_int() for inference" in repr(results)
 
-    def test_method_of_single_method_results(self, fitted_ot):
+    def test_averaging_of_results(self, fitted_ot):
         _, results = fitted_ot
-        rng = np.random.default_rng(3)
-        scpi = OTExplainer(_model, data=rng.standard_normal((60, 5)),
-                           method="scpi", nsamples=5)
-        for r, method in ((results, "cpi"),
-                          (scpi(rng.standard_normal((30, 5))), "scpi")):
-            assert r.method == method
-            assert r.conf_int().settings["method"] == method
-            with pytest.raises(ValueError, match="method='both'"):
-                r.conf_int_scpi()
+        assert results.averagings == ("cpi", "scpi")
+        assert results.conf_int().settings["averaging"] == "cpi"
+        ci = results.conf_int(averaging="scpi", margin_method="fixed",
+                              var_floor_method="none")
+        assert ci.settings["averaging"] == "scpi"
+        np.testing.assert_array_equal(ci.get_score(), results.get_phi_X("scpi"))
+        np.testing.assert_array_equal(ci.get_se(), results.get_se_X("scpi"))
+        with pytest.raises(ValueError, match="averaging"):
+            results.conf_int(averaging="both")
 
     def test_explainer_keeps_no_inference_or_results(self, fitted_ot):
         explainer, _ = fitted_ot
@@ -290,7 +290,7 @@ class TestSummaryOutput:
             assert ci.settings["alpha"] == 0.05
 
     def test_summary_of_contributions_from_outside_an_explainer(self, fitted_ot):
-        from fdfi.inference import conf_int
+        from ._helpers import conf_int
 
         _, results = fitted_ot
         text = conf_int(results.get_ueifs_X()).summary().as_text()
@@ -398,9 +398,8 @@ class TestResultEdgeCases:
                 iter(result)
 
     def test_missing_explanation_field(self, fitted_ot):
-        _, results = fitted_ot
-        with pytest.raises(KeyError, match="phi_X_scpi"):
-            results.get_phi_X_scpi()
+        with pytest.raises(KeyError, match="se_X"):
+            ExplanationResults({"phi_X": np.ones(2)}).get_se_X()
 
     @pytest.mark.parametrize("cls", [ExplanationResults, ConfIntResults])
     def test_repr_survives_missing_and_malformed_fields(self, cls):
@@ -440,45 +439,38 @@ class TestResultEdgeCases:
 
         rng = np.random.default_rng(4)
         explainer = FlowExplainer(
-            _model, rng.standard_normal((30, 3)), method="both",
+            _model, rng.standard_normal((30, 3)),
             nsamples=3, num_steps=5, compute_diagnostics=False,
         )
         X_test = rng.standard_normal((5, 3))
         results = explainer(X_test)
-        single = {}
-        for method in ("cpi", "scpi"):
-            other = FlowExplainer(_model, explainer.data, method=method, nsamples=3,
-                                  fit_flow=False, compute_diagnostics=False)
-            other.set_flow(explainer.flow_model)
-            single[method] = other(X_test)
         assert isinstance(results, ExplanationResults)
         assert results.n == 5 and results.explainer_name == "FlowExplainer"
         assert "Flow model: fitted" in repr(explainer)
-        assert results.method == "both"
+        assert results.averagings == ("cpi", "scpi")
         text = repr(results)
         assert "CPI and SCPI" in text and "get_phi_X()" in text
-        assert "get_phi_X_scpi()" in text and "conf_int_scpi()" in text
+        assert "averaging='scpi'" in text
         for field in ("phi", "se", "std", "ueifs"):
             for space in ("X", "Z"):
-                cpi = getattr(results, f"get_{field}_{space}")()
-                scpi = getattr(results, f"get_{field}_{space}_scpi")()
+                getter = getattr(results, f"get_{field}_{space}")
+                cpi, scpi = getter(), getter(averaging="scpi")
                 assert cpi.shape == scpi.shape and not cpi.flags.writeable
-                # One call gives the values of both single-method explainers.
-                np.testing.assert_allclose(
-                    cpi, getattr(single["cpi"], f"get_{field}_{space}")())
-                np.testing.assert_allclose(
-                    scpi, getattr(single["scpi"], f"get_{field}_{space}")())
-        assert not np.array_equal(results.get_phi_X(), results.get_phi_X_scpi())
-        for method, conf_int in (("cpi", results.conf_int),
-                                 ("scpi", results.conf_int_scpi)):
+                np.testing.assert_array_equal(cpi, getter("cpi"))
+        assert not np.array_equal(results.get_phi_X(), results.get_phi_X("scpi"))
+        for averaging in ("cpi", "scpi"):
             for kwargs in ({"alpha": 0.1, "target": "Z"},
                            {"groups": {"a": [0, 1], "b": [2]}}):
-                ci, expected = conf_int(**kwargs), single[method].conf_int(**kwargs)
-                assert ci.settings["method"] == method and method.upper() in repr(ci)
-                assert ci.names == expected.names
+                ci = results.conf_int(averaging=averaging, **kwargs)
+                expected = ExplanationResults.from_contributions(
+                    results.get_ueifs_Z(averaging) if "target" in kwargs
+                    else results.get_ueifs_X(averaging)
+                ).conf_int(**{k: v for k, v in kwargs.items() if k != "target"})
+                assert ci.settings["averaging"] == averaging
+                assert averaging.upper() in repr(ci)
                 np.testing.assert_allclose(ci.get_score(), expected.get_score())
                 np.testing.assert_allclose(ci.get_pvalue(), expected.get_pvalue())
-                assert (f"Method: FlowExplainer ({method.upper()})"
+                assert (f"Method: FlowExplainer ({averaging.upper()})"
                         in ci.summary().as_text())
         unfitted = FlowExplainer(_model, explainer.data, fit_flow=False)
         assert "not fitted (call fit_flow())" in repr(unfitted)
@@ -514,7 +506,7 @@ class TestFlowMatchingModelRepr:
 
 def test_summary_of_hand_built_conf_int_results():
     """A ConfIntResults built directly from the public fields still prints."""
-    from fdfi.inference import conf_int
+    from ._helpers import conf_int
 
     ci = conf_int(np.random.default_rng(0).normal(1.0, 0.5, size=(50, 3)))
     own = ConfIntResults(

@@ -16,9 +16,9 @@ A named row Series passed to ``waterfall_plot`` must identify the selected row.
 Use the original evaluation frame or the tested rows in input order for
 cross-fitted results. An array on either side uses row positions.
 
-With Flow's ``method="both"``, the unsuffixed
-values are CPI. For SCPI use the corresponding array getters and
-``results.conf_int_scpi()``. Latent diagnostics use coordinate labels.
+Plots use the CPI averaging. For SCPI pass ``averaging="scpi"`` to the
+array getters and to ``results.conf_int()``. Latent diagnostics use
+coordinate labels.
 
 .. code-block:: python
 

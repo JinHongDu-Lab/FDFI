@@ -1,10 +1,11 @@
 """
 Wald inference for feature importance.
 
-:meth:`ExplanationResults.conf_int <fdfi.results.ExplanationResults.conf_int>`
-and :func:`conf_int` share this code. :func:`conf_int` applies the same tests to
-per-observation contributions computed outside an explainer, for example in a
-user-written cross-fitting loop or by another importance estimator.
+The code behind :meth:`ExplanationResults.conf_int
+<fdfi.results.ExplanationResults.conf_int>`. To test contributions computed
+outside the explainers of this package, build results with
+:meth:`ExplanationResults.from_contributions
+<fdfi.results.ExplanationResults.from_contributions>`.
 """
 
 import warnings
@@ -464,8 +465,8 @@ def wald_inference(
     if groups is not None:
         out["groups"] = list(groups)
     settings = {
-        "explainer": None,  # set by ExplanationResults.conf_int, as "method"
-        "method": None,
+        "explainer": None,  # set by ExplanationResults.conf_int, as "averaging"
+        "averaging": None,
         "target": target,
         "alpha": alpha,
         "alternative": alternative,
@@ -481,129 +482,3 @@ def wald_inference(
     }
     return ConfIntResults(out, settings, feature_names=feature_names)
 
-
-def conf_int(
-    ueifs: np.ndarray,
-    alpha: float = 0.05,
-    groups: Optional[Union[dict, np.ndarray, Any]] = None,
-    threshold_null: bool = True,
-    n_folds: int = 1,
-    multitest_method: Optional[str] = None,
-    var_floor_c: float = 0.1,
-    var_floor_method: str = "auto",
-    var_floor_quantile: float = 0.95,
-    margin: float = 0.0,
-    margin_method: str = "relative",
-    margin_quantile: float = 0.95,
-    margin_fraction: float = 0.01,
-    alternative: str = "two-sided",
-    verbose: bool = False,
-) -> ConfIntResults:
-    """Confidence intervals and tests from per-observation contributions.
-
-    Applies the inference of :meth:`ExplanationResults.conf_int
-    <fdfi.results.ExplanationResults.conf_int>` to an ``(n, d)`` array of
-    contributions (uncentered UEIFs), one row per evaluated observation, such
-    as ``results.get_ueifs_X()`` or the held-out contributions of a
-    cross-fitting loop. The estimate of a feature is the mean of its column.
-
-    For cross-fitted inference, fit an explainer (model, transformation and
-    resampling pool) on the training rows of each of ``K`` folds, stack the
-    contributions of its held-out rows, and pass them with ``n_folds=K``.
-    Give each fold explainer its own ``random_state``, so that the folds use
-    independent Monte Carlo draws:
-
-    >>> from sklearn.model_selection import KFold
-    >>> ueifs = np.empty((n, d))
-    >>> folds = KFold(5, shuffle=True, random_state=0).split(X)
-    >>> for k, (train, test) in enumerate(folds):
-    ...     model = RandomForestRegressor().fit(X[train], y[train])
-    ...     explainer = OTExplainer(model.predict, X[train], random_state=k)
-    ...     ueifs[test] = explainer(X[test], y=y[test]).get_ueifs_X()
-    >>> ci = conf_int(ueifs, n_folds=5)
-
-    Parameters
-    ----------
-    ueifs : numpy.ndarray of shape (n, d)
-        Per-observation contributions; finite, with ``n >= 2``.
-    n_folds : int, default=1
-        Number of cross-fitting folds the rows come from. With ``K > 1``
-        folds, standard errors use ``sqrt(n (K - 1) / K)`` in place of
-        ``sqrt(n)``.
-    groups, threshold_null
-        As in :meth:`ExplanationResults.conf_int`: ``threshold_null`` sets the
-        contributions of a feature with negative mean to zero before group
-        sums. ``groups=np.arange(d)`` makes every feature its own group, so
-        that each feature is thresholded.
-    alpha, multitest_method, var_floor_c, var_floor_method, \
-var_floor_quantile, margin, margin_method, margin_quantile, margin_fraction, \
-alternative, verbose
-        As in :meth:`ExplanationResults.conf_int`. The fixed variance floor is
-        ``var_floor_c / sqrt(n)``. The total importance of the relative
-        margin sums all columns of ``ueifs`` with nonnegative means.
-
-    Returns
-    -------
-    ConfIntResults
-        One row per feature, or per group when ``groups`` is given.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from fdfi.inference import conf_int
-    >>> rng = np.random.default_rng(0)
-    >>> ueifs = rng.normal([1.0, 0.0, 0.5], 1.0, size=(200, 3))
-    >>> ci = conf_int(ueifs, alternative="greater", margin_method="fixed")
-    >>> ci.significant()
-    [0, 2]
-    """
-    feature_names = check.columns(ueifs, "ueifs")
-    ueifs = check.numeric(ueifs, "ueifs").astype(float, copy=False)
-    check.boolean(threshold_null, "threshold_null")
-    if ueifs.ndim != 2:
-        raise ValueError(
-            f"ueifs must be a 2-D array (n, d), got {ueifs.ndim} dimensions"
-        )
-    n, d = ueifs.shape
-    if n < 2 or d < 1:
-        raise ValueError(
-            f"ueifs needs at least 2 rows and 1 column, got shape {ueifs.shape}"
-        )
-    check.integer(n_folds, "n_folds")
-
-    root_n = np.sqrt(n)
-    if n_folds > 1:
-        root_n *= np.sqrt((n_folds - 1) / n_folds)
-    if groups is None:
-        names, units = None, ueifs
-    else:
-        names, units = group_contributions(
-            ueifs, groups, threshold_null, feature_names
-        )
-    phi_hat = units.mean(axis=0)
-    se_raw = units.std(axis=0, ddof=1) / root_n
-    relative = None
-    if margin_method == "relative":
-        relative = relative_margin(ueifs, units, margin_fraction, root_n)
-    ci = wald_inference(
-        phi_hat,
-        se_raw,
-        n,
-        alpha=alpha,
-        groups=names,
-        feature_names=feature_names if groups is None else None,
-        multitest_method=multitest_method,
-        var_floor_c=var_floor_c,
-        var_floor_method=var_floor_method,
-        var_floor_quantile=var_floor_quantile,
-        margin=margin,
-        margin_method=margin_method,
-        margin_quantile=margin_quantile,
-        margin_fraction=margin_fraction,
-        alternative=alternative,
-        verbose=verbose,
-        relative=relative,
-    )
-    if groups is not None:
-        ci.settings["threshold_null"] = threshold_null
-    return ci

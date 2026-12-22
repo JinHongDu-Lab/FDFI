@@ -62,9 +62,10 @@ the values it holds. Calling the explainer again returns a new object and
 leaves this one unchanged, and ``conf_int()`` can be called repeatedly with
 different settings.
 
-With ``FlowExplainer(method='both')`` these getters return CPI, the same
-getters with the suffix ``_scpi`` (``get_phi_X_scpi()``, ...) return SCPI, and
-``conf_int()`` and ``conf_int_scpi()`` test CPI and SCPI.
+Every explainer computes both averagings of the counterfactual losses over
+the replacement draws, from the same draws. The getters, ``summary_frame()``
+and ``conf_int()`` return or test CPI by default and SCPI with
+``averaging="scpi"``, e.g. ``results.get_phi_X(averaging="scpi")``.
 
 Per-Sample UEIFs
 ~~~~~~~~~~~~~~~~

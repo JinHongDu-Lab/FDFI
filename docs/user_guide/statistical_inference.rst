@@ -220,38 +220,38 @@ Cross-fitting
 -------------
 
 Valid inference needs the transformation, the model and the resampling pool
-to be fitted on data independent of the rows they score. To use all rows,
-fit an explainer on the training rows of each of ``K`` folds, score its
-held-out rows, and pass the stacked contributions to
-:func:`fdfi.inference.conf_int` with ``n_folds=K``, which uses
-``sqrt(n (K - 1) / K)`` in place of ``sqrt(n)`` in the standard errors:
+to be fitted on data independent of the rows they score.
+:class:`~fdfi.explainers.CrossFitExplainer` does this for every row: in each
+of ``K`` folds it fits a clone of the estimator and builds the explainer on
+the training rows, explains the held-out rows, and returns one
+``ExplanationResults`` whose ``conf_int()`` uses ``sqrt(n (K - 1) / K)`` in
+place of ``sqrt(n)`` in the standard errors:
 
 .. code-block:: python
 
-   import numpy as np
-   from sklearn.base import clone
-   from sklearn.model_selection import KFold
-   from fdfi.explainers import OTExplainer   # or EOTExplainer / FlowExplainer
-   from fdfi.inference import conf_int
+   from sklearn.ensemble import RandomForestRegressor
+   from fdfi.explainers import CrossFitExplainer, OTExplainer
 
-   K = 5
-   ueifs = np.empty(X.shape)
-   folds = KFold(K, shuffle=True, random_state=0).split(X)
-   for k, (train, test) in enumerate(folds):
-       model = clone(estimator).fit(X[train], y[train])
-       # A distinct seed per fold, so that the folds use independent draws.
-       explainer = OTExplainer(model.predict, X[train], nsamples=50,
-                               random_state=k)
-       ueifs[test] = explainer(X[test], y=y[test]).get_ueifs_X()
-   ci = conf_int(ueifs, n_folds=K)          # also with groups=...
-   print(ci.summary())
+   cfe = CrossFitExplainer(
+       RandomForestRegressor(random_state=0),
+       explainer_class=OTExplainer,   # or EOTExplainer / FlowExplainer
+       cv=5,                          # shuffled KFold, or a splitter
+       random_state=0,
+       nsamples=50,                   # passed to each fold explainer
+   )
+   results = cfe(X, y)
+   print(results.conf_int().summary())                 # also with groups=...
+   results.conf_int(averaging="scpi")
 
-Give each fold explainer its own ``random_state``: with the default seed,
-every fold would reuse the same Monte Carlo draws, the pooled contributions
-would not be independent, and the standard errors would be too small.
-Every option of ``conf_int`` (groups, margins, variance floor) applies to
-the pooled contributions. This replaces the ``Crossfitting`` wrapper of
-earlier versions, which fitted the transformation on all rows.
+Each fold explainer draws from its own stream, spawned from ``random_state``.
+The test sets must partition the rows (``KFold``, ``StratifiedKFold`` or
+``GroupKFold`` with ``cv_groups``). For the binary losses the explainers use
+``predict_proba(X)[:, 1]``. With ``FlowExplainer`` a flow is trained in each
+fold unless ``flow_model`` is passed, for example a flow trained on an
+auxiliary sample. This replaces the ``Crossfitting`` wrapper of earlier
+versions, which fitted the transformation on all rows. Contributions of
+other importance methods are tested the same way after
+``ExplanationResults.from_contributions(ueifs, n_folds=K)``.
 
 ----
 

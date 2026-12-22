@@ -133,7 +133,6 @@ eot_explainer = EOTExplainer(
     nsamples=50,
     epsilon=0.001,
     loss="squared_error",
-    method="cpi",
     n_eta=10,
     sampling_method="resample",
     random_state=0,
@@ -437,7 +436,6 @@ explainer = FlowExplainer(
     X_values,
     nsamples=50,
     loss='squared_error',
-    method='cpi',
     random_state=0,
 )
 
@@ -644,8 +642,7 @@ for method in sampling_methods:
         X_values,
         nsamples=50,
         loss='squared_error',
-        method='cpi',
-        sampling_method=method,
+            sampling_method=method,
         random_state=0,
     )
     results_by_method[method] = explainer_sm(X_demo)

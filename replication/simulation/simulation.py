@@ -26,7 +26,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.utils import shuffle
 
 from fdfi.explainers import EOTExplainer, FlowExplainer, OTExplainer
-from fdfi.inference import conf_int
+from fdfi.results import ExplanationResults
 
 
 DESIGN_STATUS = "REFERENCE_EXPERIMENT_1_SPECIFICATION"
@@ -435,16 +435,20 @@ def _benchmark_inference(
     y: np.ndarray,
     n_folds: int = N_FOLDS,
 ) -> dict[str, object]:
-    """One-sided tests of H0: phi_j <= 0 with ``fdfi.inference.conf_int``.
+    """One-sided tests of H0: phi_j <= 0 with ``results.conf_int()``.
+
+    The pooled held-out contributions of any method become results through
+    ``ExplanationResults.from_contributions(ueifs, n_folds=K)``, and are
+    tested with the ``conf_int()`` method that users call.
 
     Every feature is its own group, so ``threshold_null`` sets the
     contributions of a feature with negative mean to zero. The fixed variance
     floor adds the Appendix B constant
     ``c = min(sd(Y), Var(Y), Var(Y)^2, Var(Y)^4) / d^2`` to the variance of the
-    contributions: ``conf_int`` adds ``var_floor_c^2 / n`` to the squared
+    contributions: ``conf_int()`` adds ``var_floor_c^2 / n`` to the squared
     standard error, whose scale is ``n (K - 1) / K`` with K folds.
 
-    The contributions must be finite: ``conf_int`` raises ``ValueError``
+    The contributions must be finite: ``from_contributions`` raises ``ValueError``
     otherwise, and the run of that method and seed is then recorded with
     status ``FAILED``. (The function used for the reported results averaged
     over the finite entries instead; every reported run has status
@@ -457,12 +461,11 @@ def _benchmark_inference(
     var_y = float(np.var(y, ddof=1))
     floor_c = min(np.sqrt(var_y), var_y, var_y**2, var_y**4) / d**2
     fold_scale = n_folds / (n_folds - 1) if n_folds > 1 else 1.0
-    ci = conf_int(
-        ueifs,
+    results = ExplanationResults.from_contributions(ueifs, n_folds=n_folds)
+    ci = results.conf_int(
         alpha=ALPHA,
         groups=np.arange(d),
         threshold_null=True,
-        n_folds=n_folds,
         var_floor_method="fixed",
         var_floor_c=float(np.sqrt(floor_c * fold_scale)),
         margin=0.0,
@@ -590,7 +593,6 @@ def _crossfit_transformed(
             "data": X[train_idx],
             "nsamples": nsamples,
             "random_state": seed + fold_number,
-            "method": resampling_version,
             "loss": "squared_error",
             "compute_diagnostics": False,
         }
@@ -618,7 +620,8 @@ def _crossfit_transformed(
         else:
             raise ValueError(f"unknown DFI/FDFI family: {family}")
         results = explainer(X[test_idx], y=y[test_idx])
-        ueifs[test_idx] = np.asarray(results.get_ueifs_X())
+        # Both averagings come from the same draws; keep the one of this run.
+        ueifs[test_idx] = np.asarray(results.get_ueifs_X(averaging=resampling_version))
     return _benchmark_inference(ueifs, y)
 
 
@@ -940,7 +943,6 @@ def _prepare_runtime_explainers(
             "data": X[train_idx],
             "nsamples": int(cfg["nsamples"]),
             "random_state": seed + fold_number,
-            "method": "cpi",
             "loss": "squared_error",
             "compute_diagnostics": False,
         }

@@ -7,7 +7,8 @@ import pytest
 from scipy.stats import norm
 
 from fdfi.explainers import OTExplainer
-from fdfi.inference import conf_int, wald_inference
+from fdfi.inference import wald_inference
+from ._helpers import conf_int
 
 
 def _model(X):
@@ -171,8 +172,8 @@ def test_conf_int_reproduces_benchmark_formula():
 @pytest.mark.parametrize(
     "ueifs, kwargs, match",
     [
-        (np.zeros(5), {}, "2-D"),
-        (np.zeros((1, 3)), {}, "at least 2 rows"),
+        (np.zeros(5), {}, "2D"),
+        (np.zeros((1, 3)), {}, "at least two rows"),
         (np.array([[0.0, np.nan], [1.0, 2.0]]), {}, "NaN"),
         (np.zeros((5, 2)), {"n_folds": 0}, "n_folds"),
         (np.zeros((5, 2)), {"alternative": "bigger"}, "alternative"),
@@ -214,7 +215,10 @@ def test_margin_ignored_without_fixed_method_warns():
 def test_inference_is_reachable_from_package():
     import fdfi
 
-    assert fdfi.inference.conf_int is conf_int
+    assert callable(fdfi.inference.wald_inference)
+    # Contributions computed elsewhere go through the results object.
+    assert not hasattr(fdfi.inference, "conf_int")
+    assert fdfi.CrossFitExplainer is fdfi.explainers.CrossFitExplainer
 
 
 def test_relative_margin_without_contributions_explains_itself():

@@ -8,11 +8,11 @@ Inference (``conf_int()``) is a method of the
 """
 
 import numpy as np
-from typing import Optional, Callable, Any, Tuple
+from typing import Optional, Callable, Any, Dict, Tuple
 from ..utils import compute_latent_independence, compute_mmd
 from .. import _validation as check
 from ..losses import brier, log_loss, resolve_loss, squared_error, zero_one
-from ..results import ExplanationResults
+from ..results import AVERAGINGS, ExplanationResults, contribution_fields
 
 
 class Explainer:
@@ -89,6 +89,12 @@ class Explainer:
                 else ""
             )
             raise TypeError(f"model must be callable{hint}, got {type(model).__name__}")
+        if "method" in kwargs:
+            raise TypeError(
+                "method was removed: every explainer computes both averagings, "
+                "CPI and SCPI; choose one with results.conf_int(averaging=...) "
+                "and the getters' averaging argument."
+            )
         self.model = model
         self.model_input = kwargs.get("model_input", "auto")
         check.choice(self.model_input, "model_input", ("auto", "array", "dataframe"))
@@ -236,46 +242,24 @@ class Explainer:
 
     def _ueifs(
         self, X: np.ndarray, y: Optional[np.ndarray] = None
-    ) -> Tuple[np.ndarray, np.ndarray]:
-        """Per-sample UEIFs ``(ueifs_X, ueifs_Z)`` for ``X``, each of shape
-        (n, d), used by ``__call__``."""
+    ) -> Dict[str, Tuple[np.ndarray, np.ndarray]]:
+        """Per-sample UEIFs of ``X`` for both averagings,
+        ``{"cpi": (ueifs_X, ueifs_Z), "scpi": (ueifs_X, ueifs_Z)}``, each of
+        shape (n, d), computed from the same counterfactual draws."""
         raise NotImplementedError
-
-    @staticmethod
-    def _moments(ueifs_X: np.ndarray, ueifs_Z: np.ndarray) -> dict:
-        """Importance, standard deviation and standard error of per-sample
-        UEIFs in X- and Z-space."""
-        n = ueifs_X.shape[0]
-
-        def se(ueifs):
-            # A standard error needs at least two observations.
-            if n < 2:
-                return np.full(ueifs.shape[1], np.nan)
-            return np.std(ueifs, axis=0, ddof=1) / np.sqrt(n)
-
-        return {
-            "phi_X": np.mean(ueifs_X, axis=0),
-            "std_X": np.std(ueifs_X, axis=0),
-            "se_X": se(ueifs_X),
-            "phi_Z": np.mean(ueifs_Z, axis=0),
-            "std_Z": np.std(ueifs_Z, axis=0),
-            "se_Z": se(ueifs_Z),
-        }
 
     def _explain(self, X: np.ndarray, y: Optional[np.ndarray]) -> ExplanationResults:
         """Shared ``__call__``: aggregate the per-sample UEIFs of ``X``."""
         index = X.index if hasattr(X, "columns") else None
         X, y, names = self._evaluation(X, y)
-        ueifs_X, ueifs_Z = self._ueifs(X, y)
-        results = self._moments(ueifs_X, ueifs_Z)
-        results.update(ueifs_X=ueifs_X, ueifs_Z=ueifs_Z)
+        ueifs = self._ueifs(X, y)
         n = X.shape[0]
         self._last_n = n
         return ExplanationResults(
-            results,
+            contribution_fields(ueifs),
             explainer_name=type(self).__name__,
             n=n,
-            method=getattr(self, "method", None),
+            averagings=AVERAGINGS,
             feature_names=names,
             evaluation_index=index,
         )
@@ -284,7 +268,7 @@ class Explainer:
     # Printing
     # ------------------------------------------------------------------
     #: Attributes shown in the printed representation when present.
-    _REPR_PARAMS = ("method", "nsamples", "sampling_method", "random_state")
+    _REPR_PARAMS = ("nsamples", "sampling_method", "random_state")
 
     def _repr_loss(self) -> str:
         loss = getattr(self, "loss", None)
@@ -343,7 +327,7 @@ class Explainer:
         self,
         y_pred: np.ndarray,
         y_tilde_all: np.ndarray,
-        method: str = "cpi",
+        averaging: str = "cpi",
         y_true: Optional[np.ndarray] = None,
         base_var: Optional[np.ndarray] = None,
         rep_var: Optional[np.ndarray] = None,
@@ -353,7 +337,7 @@ class Explainer:
 
         Generalises the L2 residual-difference importance to an arbitrary loss
         ``L = self._loss``.  The averaging order (formalised in the FDFI docs)
-        is selected via ``method``:
+        is selected via ``averaging``:
 
         - ``'cpi'`` (the normalized FDFI convention): apply the loss to each
           replicate, average the loss differences, and multiply by one half —
@@ -404,7 +388,7 @@ class Explainer:
         y_tilde_all : ndarray of shape (B, n)
             Counterfactual predictions for the ``B`` Monte-Carlo replicates of
             the perturbed feature.
-        method : {'cpi', 'scpi'}, default='cpi'
+        averaging : {'cpi', 'scpi'}, default='cpi'
             Averaging order (see above).
         y_true : ndarray of shape (n,), optional
             True outcomes.  When omitted, the label-free divergence form above is
@@ -429,9 +413,7 @@ class Explainer:
                 )
             return values
 
-        method = (method or "cpi").lower()
-        if method not in ("cpi", "scpi"):
-            raise ValueError(f"method must be 'cpi' or 'scpi', got {method!r}")
+        check.choice(averaging, "averaging", AVERAGINGS)
         squared = self._loss in (squared_error, brier)
 
         if y_true is None:
@@ -450,7 +432,7 @@ class Explainer:
         m = y_tilde_all.mean(axis=0)
         v0 = 0.0 if base_var is None else np.asarray(base_var, dtype=float)
 
-        if method == "cpi":
+        if averaging == "cpi":
             perturbed = loss(ref[None, :], y_tilde_all).mean(axis=0)
             if squared:
                 # Each squared replicate loss carries the replicate's Monte

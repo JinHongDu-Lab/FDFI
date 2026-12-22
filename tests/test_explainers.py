@@ -74,7 +74,7 @@ class TestExplainer:
         ])
 
         actual = explainer._ueif_from_counterfactuals(
-            y_pred, y_tilde, method="cpi", y_true=y_true
+            y_pred, y_tilde, averaging="cpi", y_true=y_true
         )
         base = (y_true - y_pred) ** 2
         expected = 0.5 * (((y_true[None, :] - y_tilde) ** 2).mean(axis=0) - base)
@@ -93,7 +93,7 @@ class TestExplainer:
         ])
 
         actual = explainer._ueif_from_counterfactuals(
-            y_pred, y_tilde, method="scpi", y_true=y_true
+            y_pred, y_tilde, averaging="scpi", y_true=y_true
         )
         expected = (y_true - y_tilde.mean(axis=0)) ** 2 - (y_true - y_pred) ** 2
 
@@ -112,10 +112,10 @@ class TestExplainer:
         ])
 
         cpi = explainer._ueif_from_counterfactuals(
-            y_pred, y_tilde, method="cpi", y_true=y_true
+            y_pred, y_tilde, averaging="cpi", y_true=y_true
         )
         scpi = explainer._ueif_from_counterfactuals(
-            y_pred, y_tilde, method="scpi", y_true=y_true
+            y_pred, y_tilde, averaging="scpi", y_true=y_true
         )
 
         ortho = (y_true - y_pred) * (y_pred - y_tilde.mean(axis=0))
@@ -162,7 +162,7 @@ class TestOTExplainer:
         Z = (X_test - explainer.mean) @ explainer.L_inv
         y_pred = exp3_model(X_test)
         explainer._set_random_state(explainer.random_state)  # key of the first call
-        ueifs_Z = explainer._phi_Z(Z, y_pred, explainer._call_key())
+        ueifs_Z, _ = explainer._phi_Z(Z, y_pred, explainer._call_key())
 
         ueifs_X = ueifs_Z @ (explainer.L ** 2).T
         phi_X = np.mean(ueifs_X, axis=0)
@@ -230,7 +230,7 @@ class TestEOTExplainer:
         assert np.all(results.get_std_X() >= 0)
 
         explainer._set_random_state(explainer.random_state)  # replay the first call
-        ueifs_X, ueifs_Z = explainer._ueifs(X_test)
+        ueifs_X, ueifs_Z = explainer._ueifs(X_test)["cpi"]
         phi_X = np.mean(ueifs_X, axis=0)
         std_X = np.std(ueifs_X, axis=0)
         n = ueifs_X.shape[0]
@@ -407,7 +407,7 @@ class TestFlowExplainer:
         assert explainer.model == simple_linear_model
         assert explainer.flow_model is None
         assert explainer.Z_full is None
-        assert explainer.method == "cpi"
+        assert not hasattr(explainer, "method")
     
     def test_init_with_fit(self):
         """Test FlowExplainer initialization with flow fitting."""
@@ -422,25 +422,12 @@ class TestFlowExplainer:
         assert explainer.Z_full is not None
         assert explainer.Z_full.shape == (50, 5)
     
-    def test_method_options(self):
-        """Test different method options."""
+    def test_method_was_removed(self):
+        """Both averagings are always computed; method is refused."""
         X = np.random.randn(50, 5)
-        
-        # CPI (default)
-        exp_cpi = FlowExplainer(simple_linear_model, X, fit_flow=False, method='cpi')
-        assert exp_cpi.method == 'cpi'
-        
-        # SCPI
-        exp_scpi = FlowExplainer(simple_linear_model, X, fit_flow=False, method='scpi')
-        assert exp_scpi.method == 'scpi'
-        
-        # Both
-        exp_both = FlowExplainer(simple_linear_model, X, fit_flow=False, method='both')
-        assert exp_both.method == 'both'
-        
-        # Invalid method
-        with pytest.raises(ValueError, match="method must be"):
-            FlowExplainer(simple_linear_model, X, fit_flow=False, method='invalid')
+        for value in ("cpi", "scpi", "both"):
+            with pytest.raises(TypeError, match="averaging"):
+                FlowExplainer(simple_linear_model, X, fit_flow=False, method=value)
     
     def test_fit_flow_deferred(self):
         """Test deferred flow fitting."""
@@ -480,7 +467,7 @@ class TestFlowExplainer:
         
         explainer = FlowExplainer(
             simple_linear_model, X_train, fit_flow=True,
-            num_steps=50, nsamples=5, method='cpi', random_state=0, verbose=False
+            num_steps=50, nsamples=5, random_state=0, verbose=False
         )
         
         results = explainer(X_test)
@@ -502,7 +489,7 @@ class TestFlowExplainer:
         
         explainer = FlowExplainer(
             simple_linear_model, X_train, fit_flow=True,
-            num_steps=50, nsamples=5, method='cpi', random_state=0, verbose=False
+            num_steps=50, nsamples=5, random_state=0, verbose=False
         )
         
         results = explainer(X_test)
@@ -516,28 +503,27 @@ class TestFlowExplainer:
         assert np.all(results.get_phi_Z() >= 0)
     
     def test_scpi_computes_different_importance(self):
-        """Test that SCPI method computes importance differently from CPI."""
+        """Test that SCPI averaging computes importance differently from CPI."""
         np.random.seed(42)
         X_train = np.random.randn(50, 5)
         X_test = np.random.randn(10, 5)
-        
-        explainer_scpi = FlowExplainer(
+
+        explainer = FlowExplainer(
             simple_linear_model, X_train, fit_flow=True,
-            num_steps=50, nsamples=5, method='scpi', random_state=0, verbose=False
+            num_steps=50, nsamples=5, random_state=0, verbose=False
         )
-        
-        results_scpi = explainer_scpi(X_test)
-        
+
+        results = explainer(X_test)
+        phi_Z, phi_X = results.get_phi_Z("scpi"), results.get_phi_X("scpi")
+
         # SCPI should compute E[(Y - f(X_tilde))^2]
-        assert results_scpi.get_phi_X() is not None
-        assert results_scpi.get_phi_Z() is not None
-        assert np.all(np.isfinite(results_scpi.get_phi_Z()))
-        
+        assert np.all(np.isfinite(phi_Z))
         # phi_X is transformed from phi_Z via Jacobian
-        assert np.all(np.isfinite(results_scpi.get_phi_X()))
+        assert np.all(np.isfinite(phi_X))
         # Both should be positive (squared differences)
-        assert np.all(results_scpi.get_phi_X() >= 0)
-        assert np.all(results_scpi.get_phi_Z() >= 0)
+        assert np.all(phi_X >= 0)
+        assert np.all(phi_Z >= 0)
+        assert not np.array_equal(phi_Z, results.get_phi_Z())
     
     def test_sampling_methods(self):
         """Test all sampling methods produce valid results."""
@@ -968,15 +954,12 @@ class TestArbitraryLossOT:
             random_state=0,
             compute_diagnostics=False,
         )
-        e_cpi = OTExplainer(model, X, method="cpi", **common)
-        e_scpi = OTExplainer(model, X, method="scpi", **common)
-        r_cpi = e_cpi(Xt, y=yt)
-        r_scpi = e_scpi(Xt, y=yt)
+        r = OTExplainer(model, X, **common)(Xt, y=yt)
 
         # Compare active latent directions. Null directions have population
         # importance zero, so relative tolerances are not informative there.
         assert np.allclose(
-            r_cpi.get_phi_Z()[:2], r_scpi.get_phi_Z()[:2], rtol=0.12, atol=0.08
+            r.get_phi_Z("cpi")[:2], r.get_phi_Z("scpi")[:2], rtol=0.12, atol=0.08
         )
 
     @pytest.mark.parametrize("loss", ["l1", "huber", "pinball"])
@@ -1019,7 +1002,7 @@ class TestArbitraryLossOT:
 
     def test_invalid_method_raises(self):
         X, y, model = _linear_regression_dgp()
-        with pytest.raises(ValueError, match="method must be"):
+        with pytest.raises(TypeError, match="method was removed"):
             OTExplainer(model, X, nsamples=10, random_state=0, method="bogus")
 
     def test_custom_callable_loss(self):
@@ -1064,11 +1047,11 @@ class TestArbitraryLossFlow:
         X_test = rng.standard_normal((15, 5))
         e_default = FlowExplainer(
             simple_linear_model, X_train, fit_flow=True,
-            num_steps=50, nsamples=5, method="cpi", random_state=0, verbose=False,
+            num_steps=50, nsamples=5, random_state=0, verbose=False,
         )
         e_l2 = FlowExplainer(
             simple_linear_model, X_train, fit_flow=True,
-            num_steps=50, nsamples=5, method="cpi", random_state=0, verbose=False,
+            num_steps=50, nsamples=5, random_state=0, verbose=False,
             loss="squared_error",
         )
         r_default = e_default(X_test)

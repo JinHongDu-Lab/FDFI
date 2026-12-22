@@ -24,8 +24,8 @@ Quick Decision Guide
      - ``FlowExplainer``
      - Learns data distribution via normalizing flow
    * - Small sample / valid inference
-     - Any explainer, one per fold
-     - Held-out contributions passed to ``conf_int(..., n_folds=K)``
+     - ``CrossFitExplainer``
+     - Fits model, transformation and pool per fold
    * - Any black-box model
      - ``OTExplainer``
      - Model-agnostic; needs only a ``f(X) -> y`` callable
@@ -97,17 +97,17 @@ EOTExplainer (Entropic OT)
        data=X_background,
        epsilon=0.1,            # or auto_epsilon=True to choose it from the data
        n_eta=10,               # coupling draws for the latent regression
-       method="cpi",           # or "scpi"
        nsamples=50,            # counterfactual replicates per feature
    )
    results = explainer(X_test)
 
 With ``epsilon > 0`` the latent features are drawn from the coupling and the
 latent regression is a Monte Carlo average of the model over backward draws.
-For the squared error, ``method="cpi"`` uses two draws per counterfactual
+For the squared error, the CPI averaging uses two draws per counterfactual
 replicate and removes the resulting Monte Carlo bias; for other losses it uses
-``n_eta`` draws.  ``method="scpi"`` uses one draw per replicate and evaluates
-the baseline on the same draws, which leaves an ``O(1/nsamples)`` bias.
+``n_eta`` draws.  The SCPI averaging uses the first draw of each replicate and
+evaluates the baseline on the same draws, which leaves an ``O(1/nsamples)``
+bias.
 
 FlowExplainer (Flow-Based DFI)
 ------------------------------
@@ -119,7 +119,7 @@ underlying distribution structure
 
 - Handles complex, multimodal distributions
 - Maps data to Gaussian latent space via learned normalizing flow
-- Supports both CPI and SCPI (Sobol-CPI) methods with different averaging orders
+- Computes both averagings, CPI and SCPI (Sobol-CPI), as every explainer does
 - Flexible flow training and pre-trained model support
 
 **Cons:**
@@ -140,9 +140,6 @@ underlying distribution structure
        # Flow fitting
        fit_flow=True,          # Fit flow during init (or fit later)
        num_steps=200,          # Flow training iterations
-       
-       # Method selection
-       method='cpi',           # 'cpi', 'scpi', or 'both'
        
        # Counterfactual sampling
        nsamples=50,            # Monte Carlo samples per feature
@@ -251,11 +248,12 @@ explainers:
 Cross-Fitted Inference
 ----------------------
 
-Fit any explainer on the training rows of each fold, score the held-out
-rows, and pass the stacked contributions to :func:`fdfi.inference.conf_int`
-with ``n_folds``; see :ref:`the cross-fitting section <cross-fitting>` of
-:doc:`statistical_inference`. This takes K times as long as a single
-explainer (K flow trainings for ``FlowExplainer``).
+:class:`~fdfi.explainers.CrossFitExplainer` fits the model, the
+transformation and the resampling pool on the training rows of each fold and
+explains the held-out rows; see :ref:`the cross-fitting section
+<cross-fitting>` of :doc:`statistical_inference`. This takes K times as long
+as a single explainer (K flow trainings for ``FlowExplainer``, unless a flow
+trained on an auxiliary sample is passed as ``flow_model``).
 
 Hyperparameter Guidelines
 -------------------------

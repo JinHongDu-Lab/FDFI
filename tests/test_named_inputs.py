@@ -15,7 +15,7 @@ from sklearn.preprocessing import StandardScaler
 
 from fdfi import plots
 from fdfi.explainers import EOTExplainer, FlowExplainer, OTExplainer
-from fdfi.inference import conf_int
+from ._helpers import conf_int
 from fdfi.utils import get_feature_names, sample_background
 
 
@@ -79,7 +79,7 @@ def explainer(cls, model, bg, method):
     )
     if cls is FlowExplainer:
         pytest.importorskip("torch")
-        options.update(method="both", num_steps=3, verbose=False, device="cpu")
+        options.update(num_steps=3, verbose=False, device="cpu")
     if cls is EOTExplainer:
         options.update(n_jobs=2, n_eta=3)
     return cls(model, bg, **options)
@@ -112,12 +112,12 @@ def test_three_disjoint_samples(data, cls, method):
         assert a.n == 16 and a.get_ueifs_X().shape == (16, 3)
         assert a.feature_names == tuple(bg)
         np.testing.assert_array_equal(exp.Z_full, original)
+        assert a.conf_int(averaging="scpi").names == list(X)
+        np.testing.assert_allclose(
+            a.get_phi_X("scpi"), b.get_phi_X("scpi"), atol=1e-12
+        )
         if cls is FlowExplainer:
             assert exp.flow_model is transform
-            assert a.conf_int_scpi().names == list(X)
-            np.testing.assert_allclose(
-                a.get_phi_X_scpi(), b.get_phi_X_scpi(), atol=1e-12
-            )
         else:
             np.testing.assert_array_equal(exp.L, transform)
         for field in ("phi_X", "phi_Z", "se_X", "se_Z", "ueifs_X"):
@@ -245,12 +245,11 @@ def test_external_flow_without_diagnostics(data):
         X,
         flow_model=supplied,
         nsamples=2,
-        method="both",
         compute_diagnostics=False,
     )
     r = e(X.iloc[:5], y.iloc[:5])
     assert e.Z_full.shape == X.shape
-    assert r.conf_int_scpi().names == list(X)
+    assert r.conf_int(averaging="scpi").names == list(X)
 
 
 def test_nullable_and_integer_columns():
