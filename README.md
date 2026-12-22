@@ -172,7 +172,7 @@ diagnostics_plot(explainer.diagnostics, show=False)  # latent coordinates
 By default, `conf_int()` uses:
 
 - `margin_method="relative"` with `margin_fraction=0.01`: each unit is tested against `H0: phi <= m`, where `m` is 1% of the total importance (the sum of the estimates of all features). The standard error includes the sampling error of `m`, and the summary table states the null hypothesis and the margin.
-- `var_floor_method="auto"`: no variance floor with the relative margin, whose null is away from zero, and the mixture floor with the other margins (`"fixed"`, or the exploratory `"gap"`, `"mixture"` and `"auto"`).
+- `var_floor_method="auto"`: no variance floor with the relative margin, whose null is away from zero when the total importance is significantly positive (otherwise the mixture floor), and the mixture floor with the other margins (`"fixed"`, or the exploratory `"gap"`, `"mixture"` and `"auto"`).
 - `threshold_null=True`: used for group-level inference.
 
 This improves stability for weak effects and avoids ad hoc thresholding in many use cases.

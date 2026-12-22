@@ -353,8 +353,9 @@ class ExplanationResults(_ResultBase):
         var_floor_method : str, default='auto'
             Floor added to the squared standard errors: 'none', 'mixture' (a
             quantile of a two-component mixture fitted to the standard errors)
-            or 'fixed'. 'auto' uses no floor with the relative margin and
-            'mixture' with the other margins. The floor guards tests whose
+            or 'fixed'. 'auto' uses no floor with the relative margin when the
+            total importance is significantly positive at level ``alpha``, and
+            'mixture' otherwise. The floor guards tests whose
             margin can be at or near zero, where the influence function of a
             quadratic functional degenerates and Wald inference is not valid.
         var_floor_quantile : float, default=0.95
@@ -369,9 +370,10 @@ class ExplanationResults(_ResultBase):
             all features, with negative estimates set to zero. The standard
             error, interval and z-statistic of each unit are those of
             ``phi_u - m``, computed from the pseudo outcomes of each
-            observation, so they include the sampling error of ``m``. At the
-            null boundary ``phi_u = m > 0`` Wald inference is regular, so no
-            variance floor is needed. 'fixed' uses ``margin``, prespecified
+            observation, so they include the sampling error of ``m``. When the
+            total is clearly positive, Wald inference is regular at the null
+            boundary ``phi_u = m > 0`` and no variance floor is needed; when it
+            is not, ``m`` is near zero and 'auto' adds the mixture floor. 'fixed' uses ``margin``, prespecified
             on the scale of the importance. 'gap' and 'mixture' choose ``m``
             from the estimates (the top of the cluster of small estimates, by
             the largest log-scale gap or a two-component mixture); 'auto'
@@ -804,6 +806,11 @@ class FeatureImportanceSummary:
         self._notes = list(ci._null_hypothesis())
         if ci.settings.get("margin_method") == "relative":
             self._notes.append("Std Err and bounds include the sampling error of m.")
+        if ci._data.get("floor_fallback"):
+            self._notes.append(
+                "The total importance is not significantly positive, so the "
+                "mixture variance floor is used."
+            )
         if len(ci._data["margin_units"]):
             self._notes.append("(m) The estimate of this unit is m, so its z is 0.")
 

@@ -146,8 +146,9 @@ def relative_margin(
     unit_contributions: np.ndarray,
     margin_fraction: float,
     root_n: float,
-) -> Tuple[float, np.ndarray]:
-    """Margin ``m = c * total`` and standard errors of ``phi_u - m``.
+) -> Tuple[float, np.ndarray, float]:
+    """Margin ``m = c * total``, standard errors of ``phi_u - m`` and the
+    z-statistic of the total.
 
     The total importance is the sum of the estimates of all features, with
     negative estimates set to zero; its contribution is the sum of the
@@ -167,6 +168,14 @@ def relative_margin(
     root_n : float
         Divisor of the sample standard deviation, ``sqrt(n)`` or its
         cross-fitted version.
+
+    Returns
+    -------
+    tuple
+        ``(m, se, total_z)``. The null boundary ``phi_u = m`` lies away from
+        zero only when the total is positive; ``total_z``, the sum of the
+        estimates of all features over its standard error, tells whether it
+        is clearly so.
     """
     check.probability(margin_fraction, "margin_fraction")
     check.real(root_n, "root_n", positive=True)
@@ -176,9 +185,17 @@ def relative_margin(
         raise ValueError("ueifs and unit_contributions must have the same rows")
     total = ueifs[:, ueifs.mean(axis=0) >= 0].sum(axis=1)
     contrast = units - margin_fraction * total[:, None]
+    # Whether the total is clearly positive is tested on the sum over all
+    # features: keeping only nonnegative means would bias it upward.
+    plain = ueifs.sum(axis=1)
+    total_se = plain.std(ddof=1) / root_n
+    total_z = float(plain.mean() / total_se) if total_se > 0 else (
+        np.inf if plain.mean() > 0 else 0.0
+    )
     return (
         float(margin_fraction * total.mean()),
         contrast.std(axis=0, ddof=1) / root_n,
+        total_z,
     )
 
 
@@ -286,7 +303,7 @@ def wald_inference(
     target: Optional[str] = None,
     verbose: bool = False,
     feature_names: Optional[Sequence] = None,
-    relative: Optional[Tuple[float, np.ndarray]] = None,
+    relative: Optional[Tuple[float, np.ndarray, float]] = None,
 ) -> ConfIntResults:
     """Wald intervals and tests from estimates and raw standard errors.
 
@@ -297,8 +314,8 @@ def wald_inference(
 
     The relative margin needs the per-observation contributions, which this
     function does not see: with ``margin_method='relative'``, pass
-    ``relative=(m, se)`` from :func:`relative_margin`, where ``se`` holds the
-    standard errors of ``phi_hat - m``; :func:`conf_int` and
+    ``relative=(m, se, total_z)`` from :func:`relative_margin`, where ``se``
+    holds the standard errors of ``phi_hat - m``; :func:`conf_int` and
     :meth:`ExplanationResults.conf_int` do this. Without contributions the
     default here is ``margin_method='auto'``.
     """
@@ -336,19 +353,26 @@ def wald_inference(
             UserWarning,
             stacklevel=3,
         )
+    if margin_method == "relative" and relative is None:
+        raise ValueError(
+            "margin_method='relative' needs the per-observation "
+            "contributions: use conf_int() or ExplanationResults.conf_int(), "
+            "or choose another margin_method."
+        )
     # The floor guards tests whose margin can be at or near zero, where the
     # influence function of a quadratic functional degenerates. The relative
-    # margin keeps the null boundary away from zero and needs no floor.
+    # margin keeps the null boundary away from zero, and needs no floor, when
+    # the total importance is clearly positive; otherwise m is near zero too.
+    floor_fallback = False
     if var_floor_method == "auto":
-        var_floor_method = "none" if margin_method == "relative" else "mixture"
+        var_floor_method = "mixture"
+        if margin_method == "relative":
+            if relative[2] >= stats.norm.ppf(1 - alpha):
+                var_floor_method = "none"
+            else:
+                floor_fallback = True
     if margin_method == "relative":
-        if relative is None:
-            raise ValueError(
-                "margin_method='relative' needs the per-observation "
-                "contributions: use conf_int() or ExplanationResults.conf_int(), "
-                "or choose another margin_method."
-            )
-        margin, se_raw = relative
+        margin, se_raw = relative[0], relative[1]
         se_raw = check.numeric(se_raw, "relative standard errors")
         if se_raw.shape != phi_hat.shape or (se_raw < 0).any():
             raise ValueError(
@@ -417,6 +441,7 @@ def wald_inference(
         "reject_null": reject_null,
         "pvalue": pvalues,
         "margin_units": margin_units,
+        "floor_fallback": floor_fallback,
     }
     if multitest_method is not None:
         try:

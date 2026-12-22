@@ -90,7 +90,10 @@
   ``X_new``.
 - **Variance floor only where needed**: the new default
   ``var_floor_method='auto'`` uses no floor with the relative margin and the
-  mixture floor with the other margins; ``'none'`` turns the floor off.
+  mixture floor with the other margins; ``'none'`` turns the floor off. When
+  the total importance is not significantly positive at level ``alpha``, the
+  relative margin is itself near zero, so ``'auto'`` uses the mixture floor
+  there too and the summary says so.
 - The user guide and FAQ examples of the variance floor used argument names
   that do not exist (``variance_floor_q``, ``variance_floor_method``); they
   now use ``var_floor_quantile`` and ``var_floor_method``.

@@ -95,7 +95,8 @@ features with near-zero importance, whose raw standard errors can be
 spuriously small. With ``var_floor_method='mixture'``, a
 :class:`~fdfi.utils.TwoComponentMixture` is fitted to the raw standard errors
 and the upper quantile of the *smaller* (noise) component is the floor. The
-default relative margin keeps the null away from zero and uses no floor.
+default relative margin keeps the null away from zero and uses no floor,
+unless the total importance is not significantly positive.
 
 .. code-block:: python
 

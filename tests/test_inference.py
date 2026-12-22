@@ -264,3 +264,18 @@ def test_relative_margin_without_contributions_explains_itself():
     with pytest.raises(ValueError, match="margin_method='fixed'"):
         results.conf_int()
     assert results.conf_int(margin_method="fixed").settings["margin"] == 0.0
+
+
+def test_relative_margin_falls_back_to_the_floor_without_a_clear_total():
+    """With no clear total importance, m is near zero and the floor returns."""
+    rng = np.random.default_rng(3)
+    strong = rng.normal(size=(200, 4)) * 0.1 + np.array([1.0, 0.5, 0.0, 0.0])
+    ci = conf_int(strong)
+    assert ci.settings["var_floor_method"] == "none"
+    assert "mixture variance floor" not in ci.summary().as_text()
+    null = rng.normal(size=(200, 4)) * 0.1
+    ci = conf_int(null)
+    assert ci.settings["var_floor_method"] == "mixture"
+    assert "mixture variance floor is used" in ci.summary().as_text()
+    # An explicit choice is kept.
+    assert conf_int(null, var_floor_method="none").settings["var_floor_method"] == "none"

@@ -54,7 +54,10 @@ with ``'fixed'`` it is ``var_floor_c / sqrt(n)``; ``'none'`` adds nothing.
 
 The default, ``'auto'``, uses no floor with the default relative margin, whose
 null boundary is away from zero (see below), and the mixture floor with the
-other margins.
+other margins. If the total importance is not significantly positive at level
+``alpha`` (a one-sided z test of the sum of the estimates of all features),
+the relative margin is itself near zero, so ``'auto'`` uses the mixture floor
+there too, and the summary says so.
 
 .. code-block:: python
 
@@ -83,7 +86,8 @@ carries more than 1% of the total importance. The test is the Wald test of
 ``phi_j - c * total``, whose per-observation contribution is
 ``psi_j - c * psi_total``: its standard error includes the sampling error of
 ``m``, and at the null boundary ``phi_j = m > 0`` the influence function does
-not degenerate, so the test is regular and needs no variance floor. For a
+not degenerate, so the test is regular and needs no variance floor (unless
+the total importance is not significantly positive, see above). For a
 group, ``psi_j`` is the sum of the contributions of its features; the total
 stays the sum over all features.
 
