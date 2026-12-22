@@ -172,9 +172,9 @@
   are unchanged. The forests are fitted in parallel (with the shard's
   threads in ``rerun_parallel.py``) and predict serially.
 - ``case_studies.py`` no longer suppresses warnings. Both case studies keep
-  their data in pandas data frames (case study 1 explains ``rf.predict``), so feature names reach the results,
-  tables and plots without being passed again, and its clinical groups are
-  defined by feature name.
+  their data in pandas data frames (case study 1 explains ``rf.predict``),
+  so feature names reach the results, tables and plots without being passed
+  again, and their feature groups are matched by feature name.
 - The replication README states that the simulated covariates, drawn with
   NumPy's ``multivariate_normal``, are reproduced exactly on Linux x86-64 (the
   platform of the reported results) and differ on other platforms.
