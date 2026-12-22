@@ -510,3 +510,15 @@ class TestFlowMatchingModelRepr:
         assert "trained=True" in repr(model)
         model.model.eval()
         assert "trained=True" in str(model)
+
+
+def test_summary_of_hand_built_conf_int_results():
+    """A ConfIntResults built directly from the public fields still prints."""
+    from fdfi.inference import conf_int
+
+    ci = conf_int(np.random.default_rng(0).normal(1.0, 0.5, size=(50, 3)))
+    own = ConfIntResults(
+        {k: v for k, v in ci._data.items() if k != "margin_units"},
+        settings=ci.settings,
+    )
+    assert "Std Err" in own.summary().as_text()

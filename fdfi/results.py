@@ -760,7 +760,7 @@ class FeatureImportanceSummary:
                 "The total importance is not significantly positive, so the "
                 "mixture variance floor is used."
             )
-        if len(ci._data["margin_units"]):
+        if len(ci._data.get("margin_units", ())):
             self._notes.append("(m) The estimate of this unit is m, so its z is 0.")
 
     @property
@@ -794,7 +794,7 @@ class FeatureImportanceSummary:
 
     def _unit_names(self) -> List[str]:
         ci = self._ci
-        marked = set(np.asarray(ci._data["margin_units"]).tolist())
+        marked = set(np.asarray(ci._data.get("margin_units", ())).tolist())
         return [
             f"{name} (m)" if i in marked else str(name)
             for i, name in enumerate(ci.names)
