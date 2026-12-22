@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from fdfi.explainers import Crossfitting, EOTExplainer, Explainer, OTExplainer
+from fdfi.explainers import EOTExplainer, Explainer, OTExplainer
 from fdfi.results import ConfIntResults, ExplanationResults
 
 
@@ -64,10 +64,6 @@ class TestExplanationResults:
         X = rng.standard_normal((120, 4))
         eot = EOTExplainer(_model, data=X[:80], nsamples=10)
         assert isinstance(eot(X[80:]), ExplanationResults)
-        cf = Crossfitting(_model, X, explainer_class=OTExplainer, cv=3,
-                          nsamples=10, random_state=0)
-        assert isinstance(cf(), ExplanationResults)
-        assert isinstance(cf(X[:20]), ExplanationResults)
 
 
 class TestConfIntResults:
@@ -178,15 +174,6 @@ class TestExplainerRepr:
         assert "not yet applied" in repr(explainer)
         bare = Explainer(_model)
         assert "Background data: none" in repr(bare)
-
-    def test_crossfitting_repr(self):
-        rng = np.random.default_rng(3)
-        cf = Crossfitting(_model, rng.standard_normal((60, 4)),
-                          explainer_class=OTExplainer, cv=3, nsamples=5)
-        text = repr(cf)
-        assert text.startswith("Crossfitting")
-        assert "OTExplainer on 3 folds" in text
-
 
 class TestInferenceOnResults:
     """Inference is a method of the results of each call."""
@@ -441,8 +428,7 @@ class TestResultEdgeCases:
         assert str(CustomExplainer(_model)) == "custom explainer"
         assert str(CustomResults({})) == "custom results"
 
-    @pytest.mark.parametrize("cls", [Explainer, OTExplainer, EOTExplainer,
-                                      Crossfitting])
+    @pytest.mark.parametrize("cls", [Explainer, OTExplainer, EOTExplainer])
     def test_explainer_repr_before_initialization(self, cls):
         obj = cls.__new__(cls)
         assert repr(obj).startswith(cls.__name__)

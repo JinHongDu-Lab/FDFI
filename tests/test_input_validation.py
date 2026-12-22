@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from fdfi import losses, plots, utils
-from fdfi.explainers import Crossfitting, EOTExplainer, FlowExplainer, OTExplainer
+from fdfi.explainers import EOTExplainer, FlowExplainer, OTExplainer
 from fdfi.inference import conf_int, wald_inference
 from fdfi.results import ConfIntResults, ExplanationResults
 
@@ -59,7 +59,7 @@ def test_all_nan_matrix(ot):
     ],
 )
 @pytest.mark.parametrize(
-    "cls", [OTExplainer, EOTExplainer, FlowExplainer, Crossfitting]
+    "cls", [OTExplainer, EOTExplainer, FlowExplainer]
 )
 def test_matrix_boundaries(bad, cls):
     with pytest.raises(ValueError, match="data"):
@@ -79,8 +79,6 @@ def test_response_validation_before_work(bad):
 
     with pytest.raises(ValueError, match="y"):
         OTExplainer(fail, X)(X, y=bad)
-    with pytest.raises(ValueError, match="y"):
-        Crossfitting(fail, X, y=bad)
 
 
 @pytest.mark.parametrize(
@@ -107,9 +105,6 @@ def test_response_validation_before_work(bad):
         (FlowExplainer, {"diagnostics_solver_atol": np.nan}),
         (FlowExplainer, {"method": None}),
         (FlowExplainer, {"flow_training_seed": -1}),
-        (Crossfitting, {"cv": 1}),
-        (Crossfitting, {"cv": 21}),
-        (Crossfitting, {"groups": np.arange(12)}),
     ],
 )
 def test_settings(cls, kwargs):
@@ -118,7 +113,7 @@ def test_settings(cls, kwargs):
 
 
 @pytest.mark.parametrize(
-    "cls", [OTExplainer, EOTExplainer, FlowExplainer, Crossfitting]
+    "cls", [OTExplainer, EOTExplainer, FlowExplainer]
 )
 def test_model_interface(cls):
     with pytest.raises(TypeError, match="model"):
@@ -276,10 +271,3 @@ def test_invalid_call_does_not_consume_random_draw(ot):
     np.testing.assert_array_equal(ot(X).get_ueifs_X(), same(X).get_ueifs_X())
 
 
-def test_cv_split_checks():
-    class Bad:
-        def split(self, data, **kwargs):
-            yield [0, 1], [1, 2]
-
-    with pytest.raises(ValueError, match="disjoint"):
-        Crossfitting(model, X, cv=Bad())()

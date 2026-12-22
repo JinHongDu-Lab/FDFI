@@ -7,8 +7,7 @@ Overview
 The ``fdfi.explainers`` module provides classes for computing flow-disentangled
 feature importance.  Three explainer variants are implemented —
 ``OTExplainer`` (Gaussian OT), ``EOTExplainer`` (entropic OT), and
-``FlowExplainer`` (normalizing flows) — plus the ``Crossfitting`` wrapper for
-cross-fitted inference.  All three are model-agnostic: they wrap any callable
+``FlowExplainer`` (normalizing flows).  All three are model-agnostic: they wrap any callable
 ``f(X) -> y``, so they apply equally to tree ensembles, linear models, and
 arbitrary black boxes.
 
@@ -26,7 +25,7 @@ Shared Methods
 --------------
 
 The following methods are available on all working explainer classes
-(``OTExplainer``, ``EOTExplainer``, ``FlowExplainer``, ``Crossfitting``):
+(``OTExplainer``, ``EOTExplainer``, ``FlowExplainer``):
 
 ``__call__(X_test)``
     Compute per-sample UEIFs and aggregate them to ``phi_X`` / ``phi_Z`` plus
@@ -333,85 +332,12 @@ DFIExplainer Alias
 
    Alias for :class:`OTExplainer`.
 
-Cross-Fitting (Crossfitting)
-----------------------------
+Cross-Fitted Inference
+----------------------
 
-The ``Crossfitting`` class wraps any of the above explainers and performs
-K-fold cross-fitting so that the disentanglement map is never evaluated on
-its own training data.  This yields valid standard errors and confidence
-intervals even when the sample size is small.
-
-.. autoclass:: fdfi.explainers.Crossfitting
-   :members:
-   :special-members: __init__, __call__
-   :show-inheritance:
-
-**Example — cross-fitted OTExplainer (default KFold):**
-
-.. code-block:: python
-
-   from fdfi.explainers import Crossfitting, OTExplainer
-
-   cf = Crossfitting(
-       model.predict,
-       data=X_background,
-       explainer_class=OTExplainer,
-       cv=5,                    # 5-fold KFold (default)
-       nsamples=50,
-       random_state=42,
-   )
-   results = cf()               # cross-fit on X_background
-   ci = results.conf_int(alpha=0.05)
-   print(ci.summary())
-
-**Example — using a custom sklearn splitter:**
-
-.. code-block:: python
-
-   from sklearn.model_selection import StratifiedKFold, ShuffleSplit
-   from fdfi.explainers import Crossfitting, EOTExplainer
-
-   # Stratified K-Fold (preserves class balance)
-   cf = Crossfitting(
-       model.predict, X_background,
-       explainer_class=EOTExplainer,
-       cv=StratifiedKFold(n_splits=5, shuffle=True, random_state=0),
-       y=y_train,               # required for stratification
-       nsamples=50,
-   )
-   results = cf()
-
-   # ShuffleSplit (random train/test splits)
-   cf = Crossfitting(
-       model.predict, X_background,
-       explainer_class=OTExplainer,
-       cv=ShuffleSplit(n_splits=10, test_size=0.2, random_state=0),
-   )
-   results = cf()
-
-**Ensemble prediction on new data:**
-
-.. code-block:: python
-
-   # After cross-fitting, predict on unseen data
-   results_new = cf(X_test)     # averages each row's UEIFs across the fold explainers
-
-.. warning::
-
-   ``results = cf()`` holds the held-out per-sample UEIFs (``get_ueifs_X()``,
-   ``get_ueifs_Z()``) pooled over ``results.n_folds`` folds. Their standard
-   error uses ``sqrt(n (K - 1) / K)``, and ``get_phi_X()`` sets the estimate
-   of a feature with a negative mean to 0, so do not compute inference from
-   them directly: use ``results.conf_int()``, or
-   ``fdfi.inference.conf_int(results.get_ueifs_X(), groups=np.arange(d),
-   n_folds=results.n_folds)`` (each feature its own group, so that, as in
-   ``Crossfitting``, a feature with a negative mean is set to 0).
-
-   ``results_new = cf(X_test)`` averages, for each row of ``X_test``, the
-   per-sample UEIFs of the fold explainers and stores them, so its results
-   behave like those of a single explainer: ``get_ueifs_X()``,
-   ``get_ueifs_Z()`` and every ``conf_int()`` option work, and
-   ``results_new.n_folds`` is 1 because ``X_test`` is not split.
+Fit an explainer on the training rows of each fold and pass the stacked
+held-out contributions to :func:`fdfi.inference.conf_int` with
+``n_folds=K``; see :ref:`cross-fitting`.
 
 Group Importance
 ----------------
@@ -459,12 +385,3 @@ Groups can be specified as:
    })
    res = results.conf_int(groups=df_groups)
 
-**Example — with Crossfitting:**
-
-.. code-block:: python
-
-   from fdfi.explainers import Crossfitting, OTExplainer
-
-   cf = Crossfitting(model.predict, X_background, cv=5, nsamples=50)
-   results = cf()  # cross-fit first
-   res = results.conf_int(groups={"signal": [0, 1, 2], "noise": [3, 4]})

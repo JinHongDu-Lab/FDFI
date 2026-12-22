@@ -231,15 +231,14 @@ class Explainer:
 
     def _set_pool(self, X: np.ndarray) -> None:
         """Set the latent pool ``Z_full`` that counterfactuals resample from to
-        the latent features of ``X``; :class:`Crossfitting` restricts it to the
-        training fold."""
+        the latent features of ``X``."""
         raise NotImplementedError
 
     def _ueifs(
         self, X: np.ndarray, y: Optional[np.ndarray] = None
     ) -> Tuple[np.ndarray, np.ndarray]:
         """Per-sample UEIFs ``(ueifs_X, ueifs_Z)`` for ``X``, each of shape
-        (n, d); shared by ``__call__`` and :class:`Crossfitting`."""
+        (n, d), used by ``__call__``."""
         raise NotImplementedError
 
     @staticmethod

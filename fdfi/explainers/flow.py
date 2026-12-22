@@ -198,8 +198,8 @@ class FlowExplainer(Explainer):
         if flow_model is not None:
             if not callable(getattr(flow_model, "sample_batch", None)):
                 raise TypeError("flow_model must implement sample_batch()")
-            # Crossfitting installs the training pool itself. Other callers
-            # need a pool only when sampling from it or computing diagnostics.
+            # The pool is needed only to sample from it or to compute
+            # diagnostics; _ueifs_by_method encodes it on first use.
             if self.compute_diagnostics:
                 self.set_flow(flow_model)
         elif fit_flow and data is not None:
@@ -634,7 +634,7 @@ class FlowExplainer(Explainer):
         self, X: np.ndarray, y: Optional[np.ndarray] = None
     ) -> Tuple[np.ndarray, np.ndarray]:
         """Per-sample UEIFs ``(ueifs_X, ueifs_Z)`` of ``self.method`` (CPI for
-        ``'both'``); shared with :class:`Crossfitting`."""
+        ``'both'``)."""
         return self._ueifs_by_method(X, y)["scpi" if self.method == "scpi" else "cpi"]
 
     def __call__(

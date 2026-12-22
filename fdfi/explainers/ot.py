@@ -20,8 +20,9 @@ class OTExplainer(Explainer):
 
     This is the recommended starting point for most use cases with
     continuous data. For non-Gaussian or mixed-type data, prefer
-    :class:`EOTExplainer`. For rigorous inference with a small sample,
-    consider wrapping this class with :class:`Crossfitting`.
+    :class:`EOTExplainer`. For cross-fitted inference, fit one explainer per
+    fold and pass the held-out contributions to
+    :func:`fdfi.inference.conf_int` with ``n_folds``.
 
     Parameters
     ----------
@@ -165,8 +166,7 @@ class OTExplainer(Explainer):
     def _ueifs(
         self, X: np.ndarray, y: Optional[np.ndarray] = None
     ) -> Tuple[np.ndarray, np.ndarray]:
-        """Per-sample UEIFs ``(ueifs_X, ueifs_Z)`` for ``X``; shared with
-        :class:`Crossfitting`."""
+        """Per-sample UEIFs ``(ueifs_X, ueifs_Z)`` for ``X``."""
         Z = (X - self.mean) @ self.L_inv
         y_pred = np.asarray(self._predict(X), dtype=float)
         ueifs_Z = self._phi_Z(Z, y_pred, self._call_key(), y_true=y)

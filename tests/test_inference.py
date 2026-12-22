@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from scipy.stats import norm
 
-from fdfi.explainers import Crossfitting, OTExplainer
+from fdfi.explainers import OTExplainer
 from fdfi.inference import conf_int, wald_inference
 
 
@@ -145,25 +145,6 @@ def test_conf_int_matches_results_groups(ot_data):
                                       getattr(expected, f"get_{field}")())
 
 
-@pytest.mark.parametrize("kw", [
-    dict(alternative="greater", margin_method="fixed",
-         var_floor_method="fixed", var_floor_c=0.1),
-    dict(),  # defaults: automatic margin, mixture floor
-    dict(alternative="greater", multitest_method="fdr_bh"),
-])
-def test_conf_int_matches_crossfitting(ot_data, kw):
-    X, y = ot_data
-    cf = Crossfitting(_model, X, explainer_class=OTExplainer, cv=2, y=y,
-                      nsamples=5, random_state=0)
-    results = cf()
-    expected = results.conf_int(**kw)
-    # Crossfitting thresholds every feature, i.e. every feature is its own group.
-    got = conf_int(results.get_ueifs_X(), n_folds=2, groups=np.arange(X.shape[1]), **kw)
-    for field in ("score", "se", "pvalue", "reject_null"):
-        np.testing.assert_allclose(getattr(got, f"get_{field}")(),
-                                   getattr(expected, f"get_{field}")(), rtol=1e-12)
-
-
 def test_conf_int_reproduces_benchmark_formula():
     """The variance floor of the benchmark (Appendix B) is a fixed floor."""
     rng = np.random.default_rng(2)
@@ -236,25 +217,6 @@ def test_inference_is_reachable_from_package():
     assert fdfi.inference.conf_int is conf_int
 
 
-@pytest.mark.parametrize("kw", [dict(), dict(groups={"ab": [0, 1], "rest": [2, 3, 4, 5, 6, 7]})])
-def test_relative_margin_matches_crossfitting_with_negative_means(kw):
-    rng = np.random.default_rng(11)
-    X = rng.normal(size=(120, 8))
-    y = _model(X) + rng.normal(size=120)
-    cf = Crossfitting(_model, X, explainer_class=OTExplainer, cv=2, y=y,
-                      nsamples=5, random_state=0)
-    results = cf()
-    ueifs = results.get_ueifs_X()
-    assert (ueifs.mean(axis=0) < 0).any()  # some features are zeroed
-    expected = results.conf_int(**kw)
-    groups = kw.get("groups", np.arange(X.shape[1]))
-    got = conf_int(ueifs, n_folds=2, groups=groups)
-    assert got.settings["margin"] == pytest.approx(expected.settings["margin"])
-    for field in ("score", "se", "zscore", "pvalue", "reject_null"):
-        np.testing.assert_allclose(getattr(got, f"get_{field}")(),
-                                   getattr(expected, f"get_{field}")(), rtol=1e-12)
-
-
 def test_relative_margin_without_contributions_explains_itself():
     from fdfi.results import ExplanationResults
 
@@ -279,3 +241,27 @@ def test_relative_margin_falls_back_to_the_floor_without_a_clear_total():
     assert "mixture variance floor is used" in ci.summary().as_text()
     # An explicit choice is kept.
     assert conf_int(null, var_floor_method="none").settings["var_floor_method"] == "none"
+
+
+def test_cross_fitted_inference_from_one_explainer_per_fold():
+    """The documented recipe: fit per fold, pool held-out rows, pass n_folds."""
+    from sklearn.model_selection import KFold
+
+    rng = np.random.default_rng(5)
+    n, d, K = 120, 3, 2
+    X = rng.normal(size=(n, d))
+    y = X[:, 0] + 0.5 * X[:, 1] + rng.normal(scale=0.5, size=n)
+    ueifs = np.empty((n, d))
+    for train, test in KFold(K, shuffle=True, random_state=0).split(X):
+        coef = np.linalg.lstsq(X[train], y[train], rcond=None)[0]
+        explainer = OTExplainer(lambda Z, c=coef: Z @ c, X[train], nsamples=5,
+                                random_state=0)
+        ueifs[test] = explainer(X[test], y=y[test]).get_ueifs_X()
+    ci = conf_int(ueifs, n_folds=K, margin_method="fixed", var_floor_method="none")
+    np.testing.assert_allclose(ci.get_score(), ueifs.mean(axis=0))
+    np.testing.assert_allclose(
+        ci.get_se(), ueifs.std(axis=0, ddof=1) / np.sqrt(n * (K - 1) / K))
+    # The default relative margin scales the contrast's standard error alike.
+    np.testing.assert_allclose(
+        conf_int(ueifs, n_folds=K).get_se(),
+        conf_int(ueifs).get_se() * np.sqrt(K / (K - 1)))

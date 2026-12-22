@@ -214,36 +214,38 @@ Commonly used methods:
 
 ----
 
+.. _cross-fitting:
+
 Cross-fitting
 -------------
 
-When the test set is small or the model is highly non-linear, the empirical
-cross-covariance used for the Gaussian OT map can over-fit to the background
-sample, inducing finite-sample bias in the attributions.  Cross-fitting
-addresses this by alternating which half of the data is used to fit the OT
-map vs. evaluate the UEIFs:
-
-Cross-fitting is provided by the :class:`~fdfi.explainers.Crossfitting` wrapper,
-which accepts any explainer class:
+Valid inference needs the transformation, the model and the resampling pool
+to be fitted on data independent of the rows they score. To use all rows,
+fit an explainer on the training rows of each of ``K`` folds, score its
+held-out rows, and pass the stacked contributions to
+:func:`fdfi.inference.conf_int` with ``n_folds=K``, which uses
+``sqrt(n (K - 1) / K)`` in place of ``sqrt(n)`` in the standard errors:
 
 .. code-block:: python
 
-   from fdfi.explainers import Crossfitting, OTExplainer
+   import numpy as np
+   from sklearn.base import clone
+   from sklearn.model_selection import KFold
+   from fdfi.explainers import OTExplainer   # or EOTExplainer / FlowExplainer
+   from fdfi.inference import conf_int
 
-   cf = Crossfitting(
-       model.predict,
-       data=X_background,
-       explainer_class=OTExplainer,   # or EOTExplainer / FlowExplainer
-       cv=5,                          # 5-fold KFold, or any sklearn splitter
-       nsamples=100,
-       random_state=42,
-   )
-   results = cf()                     # cross-fit on X_background
-   ci = results.conf_int(alpha=0.05)
+   K = 5
+   ueifs = np.empty(X.shape)
+   for train, test in KFold(K, shuffle=True, random_state=0).split(X):
+       model = clone(estimator).fit(X[train], y[train])
+       explainer = OTExplainer(model.predict, X[train], nsamples=50)
+       ueifs[test] = explainer(X[test], y=y[test]).get_ueifs_X()
+   ci = conf_int(ueifs, n_folds=K)          # also with groups=...
+   print(ci.summary())
 
-Cross-fitting is especially helpful when ``len(X_background)`` is small
-(< 200) and the number of features is large.  See
-:doc:`choosing_explainer` for the full list of ``Crossfitting`` options.
+Every option of ``conf_int`` (groups, margins, variance floor) applies to
+the pooled contributions. This replaces the ``Crossfitting`` wrapper of
+earlier versions, which fitted the transformation on all rows.
 
 ----
 

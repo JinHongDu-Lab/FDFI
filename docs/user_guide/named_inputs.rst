@@ -37,16 +37,6 @@ coordinates. With ``normal`` it draws standard normal values. Flow's
 ``condperm`` fits a conditional regression to the evaluation coordinates and
 permutes residuals. None of these calls refits the background transformation.
 
-``Crossfitting`` is a separate workflow. Its transformations use the full input
-sample and its resampling pools use the training folds. An estimator is cloned
-and fitted per fold. A supplied prediction function stays fixed. Calling
-``cf(X_new)`` averages each row's contributions over the fold explainers
-and keeps the evaluation index of ``X_new``. In a cross-fitted run, each training and test set
-must contain distinct row positions and the two sets must be disjoint.
-Different splits may test the same row. Its contributions are averaged
-and the row appears once in the result, in original input order. Rows
-never tested are omitted.
-
 Data frames, arrays and prediction functions
 -----------------------------------------------
 

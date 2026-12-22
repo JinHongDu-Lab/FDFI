@@ -234,8 +234,7 @@ class EOTExplainer(Explainer):
         """Per-sample UEIFs ``(ueifs_X, ueifs_Z)`` for ``X``.
 
         Draws the latent features, evaluates the Monte Carlo baseline
-        ``eta(Z)`` and scores the counterfactuals.  Shared with
-        :class:`Crossfitting`.
+        ``eta(Z)`` and scores the counterfactuals.
         """
         key = self._call_key()
         Z = self._latent((X - self.mean) @ self.L_inv, np.random.default_rng([key, 12]))
@@ -356,8 +355,7 @@ class EOTExplainer(Explainer):
         Estimates pairwise distances in Gaussian-whitened latent space and
         uses a conservative shrinkage factor to avoid over-smoothing.  The
         subsample of at most 1000 rows has a fixed seed, so epsilon depends on
-        the data only and explainers that differ in ``random_state`` (such as
-        :class:`Crossfitting` folds) share it.
+        the data only and explainers that differ in ``random_state`` share it.
         """
         if X_centered.shape[0] < 2:
             return self.epsilon

@@ -21,8 +21,8 @@ Key Features
   :class:`~fdfi.explainers.EOTExplainer` (entropic OT — non-Gaussian and
   mixed-type data), and :class:`~fdfi.explainers.FlowExplainer` (normalizing
   flows — complex non-linear dependence)
-- **Cross-fitted inference**: :class:`~fdfi.explainers.Crossfitting` wraps any
-  variant for valid standard errors at small sample sizes
+- **Cross-fitted inference**: :func:`fdfi.inference.conf_int` takes the
+  held-out contributions of one explainer per fold, with ``n_folds``
 - **Shared Diagnostics**: Latent independence (dCor) and distribution fidelity (MMD) checks for OT/EOT/Flow
 - **Visualization**: Summary, waterfall, force, dependence, CI, and diagnostics plots
 - **Statistical Inference**: Confidence intervals, one-sided tests, FDR correction, and group-level importance

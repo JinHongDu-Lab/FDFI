@@ -14,12 +14,7 @@
   ``explainer.conf_int()``, ``explainer.summary()`` and the deprecated
   ``explainer.group_importance()`` were removed; replace
   ``explainer(X); explainer.conf_int(...)`` with
-  ``results = explainer(X); results.conf_int(...)``. The results of ``cf()`` record the number
-  of folds ``results.n_folds``; their pseudo outcomes are pooled over the
-  folds, so inference from them uses ``results.conf_int()`` or
-  ``fdfi.inference.conf_int(ueifs, groups=np.arange(d),
-  n_folds=results.n_folds)`` (each feature its own group, so that a feature
-  with a negative mean is set to 0, as in ``Crossfitting``).
+  ``results = explainer(X); results.conf_int(...)``.
 - **CPI and SCPI are named in the results**: ``results.method`` records the
   importance method, and the summary table shows it (``Method: OTExplainer
   (CPI)``). For FlowExplainer with ``method='both'``, the getters without a
@@ -78,16 +73,6 @@
   above 0). **Breaking:** default decisions change; pass
   ``margin_method='auto'`` and ``var_floor_method='mixture'`` for the
   0.2.1 defaults.
-- **Crossfitting on new data keeps per-observation contributions**:
-  ``cf(X_new)`` now averages, for each row, the pseudo outcomes of the fold
-  explainers, as ``cf()`` does for a row held out more than once, and stores
-  them. Estimates are unchanged; standard errors are those of the averaged
-  pseudo outcomes over ``sqrt(n)`` (``results.n_folds`` is 1, as ``X_new`` is
-  not split) instead of the root mean square of the fold standard errors,
-  which ignored the averaging and was conservative. ``get_ueifs_X()``,
-  ``get_ueifs_Z()``, group inference, the relative margin and the
-  observation-level plots work on these results, with the row labels of
-  ``X_new``.
 - **Variance floor only where needed**: the new default
   ``var_floor_method='auto'`` uses no floor with the relative margin and the
   mixture floor with the other margins; ``'none'`` turns the floor off. When
@@ -102,9 +87,17 @@
 - One-sided (``'greater'``) p-values use the normal survival function, so
   they stay accurate far in the tail instead of rounding to 0.
 
+### Removed
+- **``Crossfitting``**: the wrapper refitted the model and the resampling
+  pool in each fold but fitted the transformation on all rows, so it was not
+  full cross-fitting. Cross-fitted inference is now done with
+  ``fdfi.inference.conf_int``: fit any explainer on the training rows of
+  each fold, stack the contributions of its held-out rows and pass them with
+  ``n_folds=K`` (see the user guide). **Breaking:** ``fdfi.Crossfitting``
+  and ``fdfi.explainers.Crossfitting`` no longer exist.
+
 ### Added
-- Numeric DataFrames and aligned response Series for OT, EOT, Flow and
-  Crossfitting. Feature names follow each result into tables, summaries and
+- Numeric DataFrames and aligned response Series for OT, EOT and Flow. Feature names follow each result into tables, summaries and
   plots. Bound predictors with ``feature_names_in_`` receive named
   inputs. Set ``model_input="dataframe"`` for a name-dependent wrapper.
 - A runnable example in ``examples/held_out.py`` separates model training,
@@ -120,9 +113,8 @@
 
 ### Fixed
 - Check evaluation row labels before pairing contributions with feature
-  frames, including out-of-fold results with partial test coverage.
-- Reject missing or duplicate feature names, repeated positions within
-  a CV fold's training or test set, invalid Brier probabilities and
+  frames.
+- Reject missing or duplicate feature names, invalid Brier probabilities and
   nonbinary zero-one labels. Preserve soft probability references for
   Brier and log loss.
 - Avoid integer wraparound in regression losses and handle reversed

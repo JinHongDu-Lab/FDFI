@@ -73,25 +73,6 @@ Per-Sample UEIFs
 attributions, each of shape ``(n_test, d)``. They belong to the results of one
 call; the explainer does not keep them.
 
-.. warning::
-
-   For the results of ``Crossfitting`` (``results = cf()``), the per-sample
-   UEIFs are held-out values pooled over ``K = results.n_folds`` folds. Their
-   standard error uses ``sqrt(n (K - 1) / K)`` rather than ``sqrt(n)``, and
-   ``get_phi_X()`` sets the estimate of a feature with a negative mean to 0,
-   so computing the mean and standard error of ``get_ueifs_X()`` or
-   ``get_ueifs_Z()`` directly gives wrong results. For inference use
-   ``results.conf_int()``, or
-   ``fdfi.inference.conf_int(results.get_ueifs_X(), groups=np.arange(d),
-   n_folds=results.n_folds)`` (each feature its own group, so that, as in
-   ``Crossfitting``, a feature with a negative mean is set to 0).
-
-   ``Crossfitting`` on new data (``cf(X_new)``) averages, for each row of ``X_new``, the per-sample UEIFs of
-   the fold explainers and stores them, so its results behave like those of
-   a single explainer: ``get_ueifs_X()``, ``get_ueifs_Z()`` and every
-   ``conf_int()`` option work, and ``results_new.n_folds`` is 1 because
-   ``X_new`` is not split.
-
 These are used by :func:`~fdfi.plots.summary_plot` (beeswarm),
 :func:`~fdfi.plots.waterfall_plot`, :func:`~fdfi.plots.force_plot`,
 :func:`~fdfi.plots.dependence_plot`, and

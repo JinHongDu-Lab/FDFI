@@ -504,8 +504,20 @@ def conf_int(
     Applies the inference of :meth:`ExplanationResults.conf_int
     <fdfi.results.ExplanationResults.conf_int>` to an ``(n, d)`` array of
     contributions (uncentered UEIFs), one row per evaluated observation, such
-    as ``results.get_ueifs_X()`` or the held-out contributions of a user-written
+    as ``results.get_ueifs_X()`` or the held-out contributions of a
     cross-fitting loop. The estimate of a feature is the mean of its column.
+
+    For cross-fitted inference, fit an explainer (model, transformation and
+    resampling pool) on the training rows of each of ``K`` folds, stack the
+    contributions of its held-out rows, and pass them with ``n_folds=K``:
+
+    >>> from sklearn.model_selection import KFold
+    >>> ueifs = np.empty((n, d))
+    >>> for train, test in KFold(5, shuffle=True, random_state=0).split(X):
+    ...     model = RandomForestRegressor().fit(X[train], y[train])
+    ...     explainer = OTExplainer(model.predict, X[train])
+    ...     ueifs[test] = explainer(X[test], y=y[test]).get_ueifs_X()
+    >>> ci = conf_int(ueifs, n_folds=5)
 
     Parameters
     ----------
@@ -514,9 +526,7 @@ def conf_int(
     n_folds : int, default=1
         Number of cross-fitting folds the rows come from. With ``K > 1``
         folds, standard errors use ``sqrt(n (K - 1) / K)`` in place of
-        ``sqrt(n)``, as :class:`~fdfi.explainers.Crossfitting` does.
-        Use the count from the fitted result. With overlapping test sets
-        the number of splits can exceed the number of distinct rows.
+        ``sqrt(n)``.
     groups, threshold_null
         As in :meth:`ExplanationResults.conf_int`: ``threshold_null`` sets the
         contributions of a feature with negative mean to zero before group

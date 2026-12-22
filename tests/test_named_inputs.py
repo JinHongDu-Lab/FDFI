@@ -14,7 +14,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from fdfi import plots
-from fdfi.explainers import Crossfitting, EOTExplainer, FlowExplainer, OTExplainer
+from fdfi.explainers import EOTExplainer, FlowExplainer, OTExplainer
 from fdfi.inference import conf_int
 from fdfi.utils import get_feature_names, sample_background
 
@@ -182,32 +182,6 @@ def test_dataframe_wrapper_and_model_schema(data):
     assert OTExplainer(clf.predict, X.values)(X).feature_names == tuple(X)
     with pytest.raises(ValueError, match="columns"):
         OTExplainer(clf.predict, X.values)(X.iloc[:, ::-1])
-
-
-@pytest.mark.parametrize("estimator", [True, False])
-def test_crossfit_frames_and_new_data(data, estimator):
-    X, y = data
-    cf = Crossfitting(
-        pipeline() if estimator else predict,
-        X.iloc[:60],
-        y=y.iloc[:60],
-        cv=3,
-        nsamples=3,
-    )
-    result = cf()
-    assert result.conf_int().names == list(X)
-    new = cf(X.iloc[60:], y=y.iloc[60:])
-    assert new.n == 36 and new.conf_int().names == list(X)
-    assert all(e.feature_names == tuple(X) for e in cf.fold_explainers)
-    with pytest.raises(ValueError, match="order"):
-        cf(X.iloc[:, ::-1])
-    if not estimator:
-        plain = Crossfitting(predict, X.values[:60], y=y.values[:60], cv=3, nsamples=3)
-        # Same numbers up to the summation order of different memory layouts.
-        np.testing.assert_allclose(result.get_phi_X(), plain().get_phi_X(), rtol=1e-12)
-        np.testing.assert_allclose(
-            new.get_phi_X(), plain(X.values[60:], y.values[60:]).get_phi_X(), rtol=1e-12
-        )
 
 
 def test_named_groups(data):

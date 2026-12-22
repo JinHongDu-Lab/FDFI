@@ -187,32 +187,3 @@ class TestOrthogonalizedCPI:
         assert np.allclose(phi["scpi"], phi["cpi"] + b_hat ** 2 / B, atol=0.03)
 
 
-class TestCrossfitting:
-    def test_crossfitting_matches_explainer_construction(self):
-        from fdfi.explainers import Crossfitting
-
-        rng = np.random.default_rng(2)
-        X = rng.standard_normal((600, 3))
-        y = X[:, 0] + rng.standard_normal(600)
-        cf = Crossfitting(
-            lambda x: x[:, 0], X, y=y, explainer_class=EOTExplainer, cv=2,
-            epsilon=1.0, nsamples=20,
-        )
-        res = cf()
-        s2 = gaussian_eot_scale(1.0) ** 2
-        assert abs(res.get_phi_Z()[0] - s2) < 3 * res.get_se_Z()[0]
-        assert np.all(np.abs(res.get_phi_Z()[1:]) < 0.1)
-
-    def test_folds_share_auto_epsilon(self):
-        from fdfi.explainers import Crossfitting
-
-        X = np.random.default_rng(3).standard_normal((1200, 2))
-        cf = Crossfitting(
-            lambda x: x[:, 0], X, explainer_class=EOTExplainer, cv=2,
-            auto_epsilon=True, nsamples=2,
-        )
-        cf()
-        eps = [fold.epsilon for fold in cf.fold_explainers]
-        seeds = [fold.random_state for fold in cf.fold_explainers]
-        assert eps[0] == eps[1]
-        assert seeds[0] != seeds[1]

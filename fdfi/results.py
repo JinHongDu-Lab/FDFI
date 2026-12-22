@@ -109,13 +109,10 @@ class ExplanationResults(_ResultBase):
         data: Dict[str, Any],
         explainer_name: str = "",
         n: Optional[int] = None,
-        n_folds: int = 1,
-        no_ueifs_reason: Optional[str] = None,
         method: Optional[str] = None,
         feature_names: Optional[Sequence] = None,
         evaluation_index=None,
     ):
-        check.integer(n_folds, "n_folds")
         if n is not None:
             check.integer(n, "n")
         if method is not None:
@@ -154,24 +151,13 @@ class ExplanationResults(_ResultBase):
         #: Importance method of the fields: 'cpi', 'scpi', 'both' (CPI, and
         #: SCPI in the fields named ``*_scpi``) or None when not recorded.
         self.method = method
-        #: Number of cross-fitting folds the results come from (1 when not
-        #: cross-fitted); standard errors use sqrt(n (K-1)/K) when K > 1.
-        self.n_folds = n_folds
-        # Why the results hold no pseudo outcomes of each observation, if so.
-        self._no_ueifs_reason = no_ueifs_reason
 
     @property
     def evaluation_index(self):
-        """Row labels in contribution order, or None for arrays or pooled estimates."""
+        """Row labels in contribution order, or None for arrays."""
         if self._evaluation_index is not None:
             return self._evaluation_index.copy(deep=True)
         return None
-
-    def _ueifs(self, key: str) -> np.ndarray:
-        """Return the pseudo outcomes ``key``, explaining why when missing."""
-        if key not in self._data and self._no_ueifs_reason:
-            raise ValueError(self._no_ueifs_reason)
-        return self._data[key]
 
     def get_phi_X(self) -> np.ndarray:
         """Return original-space importance estimates."""
@@ -198,38 +184,12 @@ class ExplanationResults(_ResultBase):
         return self._data["std_Z"]
 
     def get_ueifs_X(self) -> np.ndarray:
-        """Return original-space pseudo outcomes, shape (n, d).
-
-        .. warning::
-           For the results of ``Crossfitting`` (``cf()``), these are held-out
-           pseudo outcomes pooled over ``K = results.n_folds`` folds. Their
-           standard error uses ``sqrt(n (K - 1) / K)`` rather than
-           ``sqrt(n)``, and ``get_phi_X()`` sets the estimate of a feature
-           with a negative mean to 0, so their mean and standard error differ
-           from ``get_phi_X()`` and ``get_se_X()``. Do not compute inference
-           from them directly: use ``results.conf_int()``, or
-           ``fdfi.inference.conf_int(ueifs, groups=np.arange(d),
-           n_folds=results.n_folds)``, where each feature is its own group,
-           so that a feature with a negative mean is set to 0.
-        """
-        return self._ueifs("ueifs_X")
+        """Return original-space pseudo outcomes, shape (n, d)."""
+        return self._data["ueifs_X"]
 
     def get_ueifs_Z(self) -> np.ndarray:
-        """Return latent-space pseudo outcomes, shape (n, d).
-
-        .. warning::
-           For the results of ``Crossfitting`` (``cf()``), these are held-out
-           pseudo outcomes pooled over ``K = results.n_folds`` folds. Their
-           standard error uses ``sqrt(n (K - 1) / K)`` rather than
-           ``sqrt(n)``, and ``get_phi_Z()`` sets the estimate of a feature
-           with a negative mean to 0, so their mean and standard error differ
-           from ``get_phi_Z()`` and ``get_se_Z()``. Do not compute inference
-           from them directly: use ``results.conf_int()``, or
-           ``fdfi.inference.conf_int(ueifs, groups=np.arange(d),
-           n_folds=results.n_folds)``, where each feature is its own group,
-           so that a feature with a negative mean is set to 0.
-        """
-        return self._ueifs("ueifs_Z")
+        """Return latent-space pseudo outcomes, shape (n, d)."""
+        return self._data["ueifs_Z"]
 
     def get_phi_X_scpi(self) -> np.ndarray:
         """Return original-space SCPI importance estimates for method='both'."""
@@ -257,11 +217,11 @@ class ExplanationResults(_ResultBase):
 
     def get_ueifs_X_scpi(self) -> np.ndarray:
         """Return original-space SCPI pseudo outcomes, shape (n, d) for method='both'."""
-        return self._ueifs("ueifs_X_scpi")
+        return self._data["ueifs_X_scpi"]
 
     def get_ueifs_Z_scpi(self) -> np.ndarray:
         """Return latent-space SCPI pseudo outcomes, shape (n, d) for method='both'."""
-        return self._ueifs("ueifs_Z_scpi")
+        return self._data["ueifs_Z_scpi"]
 
     @property
     def n_features(self) -> int:
@@ -428,12 +388,9 @@ class ExplanationResults(_ResultBase):
             # Group standard errors and the relative margin need the pseudo
             # outcomes of each observation.
             try:
-                ueifs = self._ueifs(f"ueifs_{target}")
-            except (ValueError, KeyError) as exc:
-                reason = (
-                    str(exc) if isinstance(exc, ValueError)
-                    else "These results hold no pseudo outcomes of each observation."
-                )
+                ueifs = self._data[f"ueifs_{target}"]
+            except KeyError as exc:
+                reason = "These results hold no pseudo outcomes of each observation."
                 if groups is None:
                     reason += (
                         " The default margin_method='relative' needs them; pass "
@@ -441,8 +398,6 @@ class ExplanationResults(_ResultBase):
                     )
                 raise ValueError(reason) from exc
             root_n = np.sqrt(ueifs.shape[0])
-            if self.n_folds > 1:
-                root_n *= np.sqrt((self.n_folds - 1) / self.n_folds)
         if groups is not None:
             names, units = group_contributions(
                 ueifs,
@@ -453,15 +408,10 @@ class ExplanationResults(_ResultBase):
             phi_hat = units.mean(axis=0)
             se_raw = units.std(axis=0, ddof=1) / root_n
         else:
-            names, units = None, None
+            names = None
             phi_hat = self._data[f"phi_{target}"]
             se_raw = self._data[f"se_{target}"]
-            if margin_method == "relative":
-                # Crossfitting stores 0 for a feature whose mean contribution
-                # is negative; zero its column too, so the contrast matches the
-                # stored estimate (as conf_int(ueifs, groups=np.arange(d)) does).
-                units = np.array(ueifs, dtype=float)
-                units[:, (np.asarray(phi_hat) == 0) & (units.mean(axis=0) < 0)] = 0
+            units = ueifs if margin_method == "relative" else None
         if margin_method == "relative":
             relative = relative_margin(ueifs, units, margin_fraction, root_n)
 
@@ -507,7 +457,6 @@ class ExplanationResults(_ResultBase):
             {field: self._data[f"{field}_scpi"] for field in fields},
             explainer_name=self.explainer_name,
             n=self.n,
-            n_folds=self.n_folds,
             method="scpi",
             feature_names=self.feature_names,
             evaluation_index=self._evaluation_index,

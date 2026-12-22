@@ -4,11 +4,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
-from sklearn.model_selection import RepeatedKFold, ShuffleSplit
 
 from fdfi import losses, plots
-from fdfi.explainers import Crossfitting, EOTExplainer, FlowExplainer, OTExplainer
-from fdfi.inference import conf_int
+from fdfi.explainers import EOTExplainer, FlowExplainer, OTExplainer
 from fdfi.results import ExplanationResults
 
 
@@ -90,26 +88,6 @@ def test_array_input_does_not_inherit_background_rows(frame):
         plt.close(fig)
 
 
-def test_partial_and_overlapping_test_folds(frame):
-    class Partial:
-        n_splits = 2
-
-        def split(self, x, **kwargs):
-            yield [0, 2, 4], [7, 1]
-            yield [2, 3, 4], [5, 7]
-
-    expected = frame.iloc[[1, 5, 7]].copy()
-    cf = Crossfitting(predict, frame, cv=Partial(), nsamples=2)
-    frame.index = frame.index[::-1]
-    r = cf()
-    assert r.get_ueifs_X().shape == (3, 3)
-    check_plots(r, expected)
-    pooled = cf(frame)
-    # New data: each row's contributions are averaged over the fold explainers.
-    assert pooled.evaluation_index.equals(frame.index)
-    check_plots(pooled, frame)
-
-
 def test_invalid_index_metadata():
     data = {"phi_X": np.ones(2)}
     with pytest.raises(ValueError, match="contributions"):
@@ -117,36 +95,6 @@ def test_invalid_index_metadata():
     data["ueifs_X"] = np.ones((2, 2))
     with pytest.raises(ValueError, match="one label"):
         ExplanationResults(data, evaluation_index=[1])
-
-
-@pytest.mark.parametrize("part", ["training", "test"])
-def test_repeated_position_within_one_fold(frame, part):
-    class Duplicate:
-        def split(self, x, **kwargs):
-            train = [0, 1, 1] if part == "training" else [0, 1, 2]
-            test = [5, 5] if part == "test" else [4, 5]
-            yield train, test
-
-    with pytest.raises(ValueError, match=f"duplicate {part}"):
-        Crossfitting(predict, frame, cv=Duplicate())()
-
-
-def test_many_splits_and_overlapping_groups(frame):
-    # Here n_folds is supplied by an actual splitter. A simple upper bound
-    # based on the number of distinct held-out rows would reject this case.
-    cv = ShuffleSplit(n_splits=99, test_size=1, random_state=5)
-    r = Crossfitting(predict, frame.iloc[:3], cv=cv, nsamples=2)()
-    assert (r.n, r.n_folds) == (3, 99)
-    groups = {"first": [0, 1], "second": [1, 2]}
-    opts = dict(
-        groups=groups, threshold_null=False, var_floor_method="fixed", var_floor_c=0
-    )
-    direct = conf_int(r.get_ueifs_X(), n_folds=r.n_folds, **opts)
-    np.testing.assert_array_equal(direct.get_se(), r.conf_int(**opts).get_se())
-    assert direct.names == list(groups)
-    repeated = RepeatedKFold(n_splits=2, n_repeats=2, random_state=42)
-    other = Crossfitting(predict, frame, cv=repeated, nsamples=2)()
-    pd.testing.assert_index_equal(other.evaluation_index, frame.index)
 
 
 @pytest.mark.parametrize("missing", [np.nan, pd.NA, None, pd.NaT, ("a", np.nan)])

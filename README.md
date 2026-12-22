@@ -20,7 +20,7 @@ FDFI (Flow-Disentangled Feature Importance) is a Python module that provides int
 
 - 🎯 **Three explainer variants**, all model-agnostic and sharing one API:
   `OTExplainer` (Gaussian OT), `EOTExplainer` (a Gaussian approximation to entropic OT), and `FlowExplainer` (flow matching)
-- 🔁 **Cross-fitted inference**: `Crossfitting` wraps any variant for valid standard errors at small sample sizes
+- 🔁 **Cross-fitted inference**: `fdfi.inference.conf_int(ueifs, n_folds=K)` takes the held-out contributions of one explainer per fold
 - 📊 **Rich Visualizations**: Summary, waterfall, force, and dependence plots
 - 🔧 **Easy to Use**: Simple API similar to SHAP
 - 🧪 **Statistical Inference**: Confidence intervals and multiple testing correction (FDR/FWER)
@@ -75,8 +75,7 @@ summary_bar(results, show=False)
 
 Use unique, nonmissing column names in the same order and matching response
 indices. When plotting a result with its evaluation frame, keep the row
-labels in the original order. Cross-fitted contributions use the rows
-actually tested, each once, in input order.
+labels in the original order.
 Arrays are positional. A bound predictor with `feature_names_in_` receives
 named frames. For a custom wrapper that needs columns, use a named background
 and `model_input="dataframe"`. Other callables receive arrays by default.
