@@ -171,8 +171,8 @@
   function, and sets the FDFI resampling pool with ``set_flow()``; the numbers
   are unchanged. The forests are fitted in parallel (with the shard's
   threads in ``rerun_parallel.py``) and predict serially.
-- ``case_studies.py`` no longer suppresses warnings. Case study 2 keeps
-  the CTG data in a pandas data frame, so feature names reach the results,
+- ``case_studies.py`` no longer suppresses warnings. Both case studies keep
+  their data in pandas data frames (case study 1 explains ``rf.predict``), so feature names reach the results,
   tables and plots without being passed again, and its clinical groups are
   defined by feature name.
 - The replication README states that the simulated covariates, drawn with

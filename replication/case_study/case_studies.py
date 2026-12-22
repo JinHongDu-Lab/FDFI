@@ -94,10 +94,12 @@ print(f"Data loaded from: {filename}")
 # Preprocessing
 print("Data preparation...")
 
+# The preprocessed predictors stay a data frame with the feature names, so
+# the results carry them and the feature groups are matched by name.
 preprocess = make_pipeline(
     SimpleImputer(strategy="most_frequent"),
     StandardScaler(),
-)
+).set_output(transform="pandas")
 
 X_values = preprocess.fit_transform(X)
 y_values = y.values.astype(float)
@@ -109,7 +111,7 @@ y_values = StandardScaler().fit_transform(
 print("Data preparation finished")
 print(f"Feature matrix shape: {X_values.shape}")
 print(f"y statistics: mean={y_values.mean():.3f}, std={y_values.std():.3f}")
-print(f"Missing values - X: {np.isnan(X_values).sum()}, y: {np.isnan(y_values).sum()}")
+print(f"Missing values - X: {X_values.isna().sum().sum()}, y: {np.isnan(y_values).sum()}")
 
 # Prediction model
 rf = RandomForestRegressor(
@@ -120,7 +122,6 @@ rf = RandomForestRegressor(
     n_jobs=-1,
 )
 rf.fit(X_values, y_values)
-model_fn = lambda X_: rf.predict(X_)
 print(f"RandomForestRegressor fitted on full data")
 print(f"Train R2: {rf.score(X_values, y_values):.3f}")
 
@@ -128,7 +129,7 @@ print(f"Train R2: {rf.score(X_values, y_values):.3f}")
 start_time = time.time()
 
 eot_explainer = EOTExplainer(
-    model=model_fn,
+    model=rf.predict,
     data=X_values,
     nsamples=50,
     epsilon=0.001,
