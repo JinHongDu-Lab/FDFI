@@ -148,7 +148,10 @@ def test_latent_fields_only_with_shared_coordinates(data):
         LinearRegression(), flow_model=_fold_flow(X), **flow)(X, y)
     assert shared.get_phi_Z().shape == (3,)
     ot = CrossFitExplainer(LinearRegression(), cv=2, nsamples=2)(X, y)
-    assert ot.conf_int(target="Z", groups={"ab": ["a", "b"]}).names == ["ab"]
+    assert ot.conf_int(target="Z", groups={"ab": ["Z0", "Z1"]}).names == ["ab"]
+    named = CrossFitExplainer(LinearRegression(), cv=2, nsamples=2,
+                              latent_names=["u", "v", "w"])(X, y)
+    assert named.conf_int(target="Z").names == ["u", "v", "w"]
 
 
 def _fold_flow(X):

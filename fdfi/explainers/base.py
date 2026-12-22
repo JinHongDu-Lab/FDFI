@@ -39,6 +39,10 @@ class Explainer:
           ``feature_names_in_`` receive a DataFrame. Other callables receive
           arrays. Set ``"dataframe"`` with named background data for a wrapper
           that needs columns, or ``"array"`` for an array-only predictor.
+        - ``latent_names`` (sequence, optional): labels of the latent
+          coordinates in results, ``conf_int(target="Z")``, latent-space groups
+          and the diagnostics; ``Z0``, ``Z1``, ... by default. Latent
+          coordinates are not paired one to one with features.
         - ``loss`` (str or callable, default ``None`` → squared error): the loss
           ``L(y_true, y_pred)`` used to define importance.  String keys such as
           ``'l1'``, ``'huber'``, ``'pinball'``, ``'log_loss'``, ``'brier'`` are
@@ -99,6 +103,16 @@ class Explainer:
         self.model_input = kwargs.get("model_input", "auto")
         check.choice(self.model_input, "model_input", ("auto", "array", "dataframe"))
         self._set_data(data)
+        # Labels of the latent coordinates; Z0, Z1, ... unless given. Latent
+        # coordinates are not paired one to one with features.
+        self.latent_names = kwargs.get("latent_names")
+        if self.latent_names is not None:
+            if self.data is None:
+                raise ValueError("latent_names needs background data")
+            try:
+                self.latent_names = check.labels(self.latent_names, self.data.shape[1])
+            except ValueError as exc:
+                raise ValueError(str(exc).replace("feature_names", "latent_names")) from exc
         self.kwargs = kwargs
         # Number of observations of the last call, shown when printed; the
         # results of each call are held only by its ExplanationResults.
@@ -262,6 +276,7 @@ class Explainer:
             averagings=AVERAGINGS,
             feature_names=names,
             evaluation_index=index,
+            latent_names=self.latent_names,
         )
 
     # ------------------------------------------------------------------
@@ -559,7 +574,8 @@ class Explainer:
         )
 
         self.diagnostics = {
-            "latent_names": tuple(f"Z{i}" for i in range(Z_use.shape[1])),
+            "latent_names": self.latent_names
+            or tuple(f"Z{i}" for i in range(Z_use.shape[1])),
             "latent_independence_dcor": dcor_matrix,
             "latent_independence_median": float(median_dcor),
             "distribution_fidelity_mmd": float(mmd_score),

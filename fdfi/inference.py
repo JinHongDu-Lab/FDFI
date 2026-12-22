@@ -59,9 +59,12 @@ def _member_indices(key, members, d: int, labelings: list) -> np.ndarray:
                 position = candidate
                 break
         else:
-            unknown = [name for name in names if name not in labelings[0]]
+            labels = labelings[0]
+            unknown = [name for name in names if name not in labels]
+            preview = ", ".join(map(str, labels[:4])) + (", ..." if len(labels) > 4 else "")
             raise ValueError(
-                f"groups[{key!r}] contains names that are not features: {unknown}"
+                f"groups[{key!r}] contains unknown names {unknown}; the units "
+                f"are named {preview}"
             )
     idx = []
     for member in members:
@@ -98,8 +101,8 @@ def _feature_order(index, d: int, labelings: list, what: str):
     missing = [name for name in labelings[0] if name not in set(labels)]
     extra = [label for label in labels if label not in set(labelings[0])]
     raise ValueError(
-        f"{what} index must list the features (in any order); "
-        f"missing {missing}, unknown {extra}"
+        f"{what} index must list the units {labelings[0][:4]}{'...' if d > 4 else ''} "
+        f"(in any order); missing {missing}, unknown {extra}"
     )
 
 
@@ -123,7 +126,7 @@ def _label_groups(labels) -> dict:
 
 
 def normalize_groups(
-    groups: Union[dict, np.ndarray, Any], d: int, feature_names=None, aliases=()
+    groups: Union[dict, np.ndarray, Any], d: int, feature_names=None
 ) -> dict:
     """Return ``{group_name: array of feature indices}`` for ``groups``.
 
@@ -137,12 +140,11 @@ def normalize_groups(
     - a binary pandas DataFrame (features x groups), indexed by the feature
       names (in any order) or by positions.
 
-    ``aliases`` are other accepted labelings of the features, such as the
-    latent coordinates ``Z0``, ``Z1``, ...
+    ``feature_names`` are the labels of the units: the feature names, or the
+    labels of the latent coordinates for latent-space groups.
     """
     check.integer(d, "d")
     labelings = [tuple(feature_names)] if feature_names is not None else []
-    labelings += [tuple(names) for names in aliases]
     if isinstance(groups, dict):
         result = {
             key: _member_indices(key, members, d, labelings)
@@ -188,13 +190,12 @@ def group_contributions(
     groups: Union[dict, np.ndarray, Any],
     threshold_null: bool,
     feature_names=None,
-    aliases=(),
 ) -> Tuple[list, np.ndarray]:
     """Group names and the ``(n, k)`` per-observation contributions of groups.
 
     A group's contribution is the sum of its features' contributions; with
     ``threshold_null``, a feature whose mean contribution is negative
-    contributes zero. ``groups`` and ``aliases`` are as in
+    contributes zero. ``groups`` and ``feature_names`` are as in
     :func:`normalize_groups`.
     """
     check.boolean(threshold_null, "threshold_null")
@@ -203,7 +204,7 @@ def group_contributions(
     ueifs = check.matrix(ueifs, "ueifs", min_rows=2)
     names, columns = [], []
     for name, indices in normalize_groups(
-        groups, ueifs.shape[1], feature_names, aliases
+        groups, ueifs.shape[1], feature_names
     ).items():
         ueifs_g = ueifs[:, indices].copy()
         if threshold_null:

@@ -199,21 +199,35 @@ def test_named_groups(data):
     # Group members by feature name, the same groups as by position.
     by_name = {"first": ["size", "age"], "second": ["age", "weight"]}
     by_index = {"first": [0, 1], "second": [1, 2]}
-    for target in ("X", "Z"):
-        expected = r.conf_int(groups=by_index, target=target).get_score()
-        np.testing.assert_array_equal(
-            r.conf_int(groups=by_name, target=target).get_score(), expected)
-        np.testing.assert_array_equal(
-            r.conf_int(groups=groups, target=target).get_score(), expected)
-    # Latent coordinate j is named by feature j, or by Z<j>.
+    expected = r.conf_int(groups=by_index).get_score()
+    np.testing.assert_array_equal(r.conf_int(groups=by_name).get_score(), expected)
+    np.testing.assert_array_equal(r.conf_int(groups=groups).get_score(), expected)
+    # Latent coordinates are not paired one to one with features: latent groups
+    # use the latent labels Z0, Z1, ... or positions, not feature names.
     latent = groups.set_axis(["Z0", "Z1", "Z2"])
+    by_label = {"first": ["Z0", "Z1"], "second": ["Z1", "Z2"]}
+    expected_Z = r.conf_int(target="Z", groups=by_index).get_score()
+    for g in (latent, latent.iloc[::-1], by_label, {"first": ["Z0", 1], "second": [1, "Z2"]},
+              groups.reset_index(drop=True)):
+        np.testing.assert_array_equal(r.conf_int(target="Z", groups=g).get_score(), expected_Z)
+    with pytest.raises(ValueError, match=r"unknown names \['size', 'age'\]; the units are named Z0"):
+        r.conf_int(target="Z", groups=by_name)
+    with pytest.raises(ValueError, match="index must list the units"):
+        r.conf_int(target="Z", groups=groups)
+    # Names of the latent coordinates supplied with the explainer.
+    rl = OTExplainer(predict, X, latent_names=["u", "v", "w"])(X, y)
+    assert rl.conf_int(target="Z").names == ["u", "v", "w"]
+    assert list(rl.summary_frame(target="Z").index) == ["u", "v", "w"]
+    assert OTExplainer(predict, X, latent_names=["u", "v", "w"]).diagnostics["latent_names"] == ("u", "v", "w")
     np.testing.assert_array_equal(
-        r.conf_int(target="Z", groups=latent).get_score(),
-        r.conf_int(target="Z", groups=groups).get_score())
-    assert r.conf_int(target="Z", groups={"a": ["Z0", "Z2"]}).names == ["a"]
-    np.testing.assert_array_equal(
-        r.conf_int(target="Z", groups=groups.iloc[::-1]).get_score(),
-        r.conf_int(target="Z", groups=groups).get_score())
+        rl.conf_int(target="Z", groups={"first": ["u", "v"], "second": ["v", "w"]}).get_score(),
+        rl.conf_int(target="Z", groups=by_index).get_score())
+    with pytest.raises(ValueError, match="unknown names"):
+        rl.conf_int(target="Z", groups=by_label)
+    with pytest.raises(ValueError, match="latent_names must have one entry"):
+        OTExplainer(predict, X, latent_names=["u", "v"])
+    with pytest.raises(ValueError, match="latent_names must be unique"):
+        OTExplainer(predict, X, latent_names=["u", "u", "w"])
     # Label vectors: an array or a list in feature order, or a Series by name.
     labels = ["p", "p", "q"]
     expected = r.conf_int(groups=np.array(labels)).get_score()
@@ -228,7 +242,7 @@ def test_named_groups(data):
     assert r.conf_int(groups={"a": "age"}).names == ["a"]
     with pytest.raises(ValueError, match="one label per feature"):
         r.conf_int(groups=["p", "q"])
-    with pytest.raises(ValueError, match=r"not features: \['height'\]"):
+    with pytest.raises(ValueError, match=r"unknown names \['height'\]; the units are named size, age, weight"):
         r.conf_int(groups={"a": ["size", "height"]})
     with pytest.raises(ValueError, match="duplicate"):
         r.conf_int(groups={"a": ["size", "size"]})
@@ -318,6 +332,8 @@ def test_waterfall_row_by_position_or_label(data):
             plots.waterfall_plot(rn, named, row="nobody", show=False)
         with pytest.raises(ValueError, match="row must be an integer"):
             plots.waterfall_plot(np.asarray(r.get_ueifs_X()), row="id2", show=False)
+        with pytest.raises(ValueError, match="row is required"):
+            plots.waterfall_plot(rn, named, show=False)
     finally:
         plt.close("all")
 

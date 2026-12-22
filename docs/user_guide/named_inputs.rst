@@ -73,8 +73,10 @@ probabilities in [0, 1].
   ``zero_one`` with observed binary labels.
 * A group dictionary maps each name to distinct features, given by
   zero-based indices or, with named input, by feature names, e.g.
-  ``{"vitals": ["LB", "AC"]}``. With ``target="Z"``, latent coordinate *j*
-  is named by feature *j* (or by ``Z<j>``). Indices and names may be mixed,
+  ``{"vitals": ["LB", "AC"]}``. With ``target="Z"``, groups name latent
+  coordinates by ``Z0``, ``Z1``, ... (or by the ``latent_names`` given to the
+  explainer) or by position, not by feature names: latent coordinates are
+  not paired one to one with features. Indices and names may be mixed,
   and overlap between groups is allowed. A label vector gives one group
   label per coordinate: a NumPy array or a list in feature order, or a
   pandas Series indexed by the feature names. A binary membership frame has

@@ -253,6 +253,7 @@ class CrossFitExplainer:
             feature_names=names,
             evaluation_index=X.index if named else None,
             n_folds=K,
+            latent_names=explainers[0].latent_names if self._shared_latent else None,
         )
 
     def __repr__(self) -> str:

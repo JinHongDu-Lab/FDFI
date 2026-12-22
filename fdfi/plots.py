@@ -126,6 +126,11 @@ def _resolve_row(row: Any, n_rows: int, index) -> int:
     Integers are always positions, as with ``DataFrame.iloc``; other values
     (strings, timestamps, ...) are looked up in the evaluation index.
     """
+    if row is None:
+        raise ValueError(
+            "row is required for a matrix of contributions: give an integer "
+            "position or a label of the evaluation index"
+        )
     if isinstance(row, (int, np.integer)) and not isinstance(row, bool):
         if not 0 <= row < n_rows:
             raise ValueError(
@@ -133,7 +138,7 @@ def _resolve_row(row: Any, n_rows: int, index) -> int:
                 "integers are positions, as with DataFrame.iloc"
             )
         return int(row)
-    if row is not None and index is not None:
+    if index is not None:
         if not index.is_unique:
             raise ValueError("row labels need a unique evaluation index")
         if row in index:

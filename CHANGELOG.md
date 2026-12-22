@@ -122,9 +122,12 @@
   ``groups={"vitals": ["LB", "AC"]}``, also mixed with column indices. A
   vector of group labels may be a list or a pandas Series indexed by the
   feature names, and a membership frame indexed by the feature names is
-  aligned by name in any order. With ``target="Z"``, groups may use the
-  feature names (latent coordinate *j* pairs with feature *j*) or ``Z0``,
-  ``Z1``, ...
+  aligned by name in any order. With ``target="Z"``, groups use the latent
+  labels ``Z0``, ``Z1``, ... or positions, not feature names, since latent
+  coordinates are not paired one to one with features.
+- ``latent_names`` keyword of the explainers and ``CrossFitExplainer``:
+  labels of the latent coordinates in results, latent-space groups and the
+  diagnostics plot.
 - ``waterfall_plot(results, row=...)`` accepts a label of the evaluation
   index as well as a position; ``summary_bar()`` accepts the result of
   ``conf_int()``.

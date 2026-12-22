@@ -19,7 +19,9 @@ Their widths must agree. Named columns must match in order. For a Series
 response, match the frame's index. Each result captures its own feature
 names. The ``model_input`` keyword takes ``"auto"`` (default), ``"array"`` or
 ``"dataframe"``. See :doc:`../user_guide/named_inputs` for prediction input
-selection, validation and the three-sample example.
+selection, validation and the three-sample example. Latent coordinates are
+labelled ``Z0``, ``Z1``, ... or by the ``latent_names`` keyword, never by
+feature names, since they are not paired one to one with features.
 
 Shared Methods
 --------------

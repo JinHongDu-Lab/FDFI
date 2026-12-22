@@ -184,15 +184,10 @@ res_df = (
 )
 res_df.to_csv(OUT_DIR / "case1_group_results_X.csv", index=False)
 
+# The groups are defined on the original predictors; latent coordinates are
+# not paired one to one with predictors, so there is no latent-space version.
 print("=== X-space group summary ===")
 print(group_ci.summary())
-print("\n=== Z-space group summary ===")
-print(eot_results.conf_int(
-    target="Z",
-    groups=df_groups,
-    threshold_null=True,
-    multitest_method="bonferroni",
-).summary())
 
 # Group labels
 group_mapping = pd.DataFrame({

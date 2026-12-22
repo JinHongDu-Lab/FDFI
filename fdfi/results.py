@@ -155,6 +155,7 @@ class ExplanationResults(_ResultBase):
         feature_names: Optional[Sequence] = None,
         evaluation_index=None,
         n_folds: int = 1,
+        latent_names: Optional[Sequence] = None,
     ):
         if n is not None:
             check.integer(n, "n")
@@ -176,6 +177,8 @@ class ExplanationResults(_ResultBase):
                 if shape != expected:
                     raise ValueError(f"{key} must have shape {expected}, got {shape}")
         self.feature_names = check.labels(feature_names, d)
+        #: Labels of the latent coordinates, or None for Z0, Z1, ...
+        self.latent_names = check.labels(latent_names, d)
         self._data = _frozen_copy(data)
         self._evaluation_index = None
         if evaluation_index is not None:
@@ -262,7 +265,7 @@ class ExplanationResults(_ResultBase):
 
     def _names(self, target):
         if target == "Z":
-            return tuple(f"Z{i}" for i in range(self.n_features))
+            return self.latent_names or tuple(f"Z{i}" for i in range(self.n_features))
         return self.feature_names
 
     def _check_target(self, target: str) -> str:
@@ -344,8 +347,10 @@ class ExplanationResults(_ResultBase):
               groups), indexed by the feature names (aligned by name, in any
               order) or by positions.
 
-            With ``target='Z'``, latent coordinate *j* is named by feature *j*
-            (or by ``Z<j>``).
+            With ``target='Z'``, groups name latent coordinates by their
+            labels, ``Z0``, ``Z1``, ... or the ``latent_names`` given to the
+            explainer, or by position; latent coordinates are not paired one
+            to one with features.
         threshold_null : bool, default=True
             Zero out per-feature uncentered UEIFs with negative mean before summing.
         multitest_method : str, optional
@@ -461,15 +466,10 @@ class ExplanationResults(_ResultBase):
             if self.n_folds > 1:
                 root_n *= np.sqrt((self.n_folds - 1) / self.n_folds)
         if groups is not None:
-            # Latent coordinate j pairs with feature j, so latent groups can
-            # be given by feature names as well as by Z0, Z1, ...
-            named = self.feature_names is not None
+            # Latent coordinates are not paired one to one with features, so
+            # latent groups use the latent labels (Z0, Z1, ... or latent_names).
             names, units = group_contributions(
-                ueifs,
-                groups,
-                threshold_null,
-                self.feature_names,
-                (self._names("Z"),) if named and target == "Z" else (),
+                ueifs, groups, threshold_null, self._names(target)
             )
             phi_hat = units.mean(axis=0)
             se_raw = units.std(axis=0, ddof=1) / root_n
