@@ -120,6 +120,31 @@ def _resolve_feature_index(
     raise TypeError(f"{name} must be an integer index or feature name")
 
 
+def _resolve_row(row: Any, n_rows: int, index) -> int:
+    """Resolve a row reference: an integer position, or a label of ``index``.
+
+    Integers are always positions, as with ``DataFrame.iloc``; other values
+    (strings, timestamps, ...) are looked up in the evaluation index.
+    """
+    if isinstance(row, (int, np.integer)) and not isinstance(row, bool):
+        if not 0 <= row < n_rows:
+            raise ValueError(
+                f"row must be an integer position in [0, {n_rows - 1}], got {row}; "
+                "integers are positions, as with DataFrame.iloc"
+            )
+        return int(row)
+    if row is not None and index is not None:
+        if not index.is_unique:
+            raise ValueError("row labels need a unique evaluation index")
+        if row in index:
+            return int(index.get_loc(row))
+    raise ValueError(
+        f"row must be an integer position in [0, {n_rows - 1}]"
+        + (" or a label of the evaluation index" if index is not None else "")
+        + f", got {row!r}"
+    )
+
+
 def _top_order(scores: np.ndarray, max_display: Optional[int]) -> np.ndarray:
     """Return stable descending order by absolute score."""
     if max_display is not None:
@@ -250,8 +275,10 @@ def summary_bar(
 
     Parameters
     ----------
-    phi_X : ExplanationResults or array-like of shape (n_features,)
-        Results supply X-space estimates, standard errors and labels.
+    phi_X : ExplanationResults, ConfIntResults or array-like of shape (n_features,)
+        Results supply X-space estimates, standard errors and labels; the
+        results of ``conf_int()`` supply their scores, standard errors and
+        feature or group names.
         Global FDFI scores such as ``results.get_phi_X()`` or ``results.get_phi_Z()``.
         Bar lengths use ``abs(phi_X)`` so signed attribution summaries are also
         supported.
@@ -293,6 +320,14 @@ def summary_bar(
     ...     show=False,
     ... )
     """
+    if isinstance(phi_X, ConfIntResults):
+        ci = phi_X
+        named = ci.feature_names is not None or ci._data.get("groups") is not None
+        if feature_names is None and named:
+            feature_names = ci.names
+        if se_X is None:
+            se_X = ci.get_se()
+        phi_X = ci.get_score()
     feature_names = _plot_labels(phi_X, se_X, feature_names)
     if isinstance(phi_X, ExplanationResults):
         if se_X is None:
@@ -537,8 +572,10 @@ def waterfall_plot(
     """
     Create a single-explanation waterfall plot.
 
-    With an ExplanationResults object or a matrix, pass ``row=i`` to select
-    one observation. A vector or labelled Series needs no row selector.
+    With an ExplanationResults object or a matrix, pass ``row`` to select
+    one observation: an integer position, or a label of the evaluation index
+    (of the results, or of a DataFrame of contributions or features). A
+    vector or labelled Series needs no row selector.
 
     Parameters
     ----------
@@ -574,8 +611,15 @@ def waterfall_plot(
     check.real(base_value, "base_value")
     values, feature_names = _contributions(shap_values, features, feature_names)
     if values.ndim == 2:
-        row = kwargs.pop("row", None)
-        check.integer(row, "row", 0, len(values) - 1)
+        index = None
+        for source in (shap_values, features):
+            if isinstance(source, ExplanationResults):
+                index = source.evaluation_index
+            elif hasattr(source, "columns"):
+                index = source.index
+            if index is not None:
+                break
+        row = _resolve_row(kwargs.pop("row", None), len(values), index)
         # A Series selected with frame.iloc[row] carries the original row label.
         if (
             isinstance(shap_values, ExplanationResults)

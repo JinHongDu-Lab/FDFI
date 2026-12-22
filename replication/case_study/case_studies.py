@@ -367,8 +367,8 @@ data.dropna(inplace=True)
 data['NSP'] = data['NSP'].astype(int)
 data['Other'] = (data['NSP'] != 1).astype(int)
 
-X = data[feature_names].values
-y = data['Other'].values
+X = data[feature_names]
+y = data['Other']
 
 print(f'  Cleaned shape : {data.shape}')
 print(f'  Features ({len(feature_names)}): {feature_names}')
@@ -381,21 +381,19 @@ print(
 )
 print('\n  Binary target distribution:')
 print(
-    pd.Series(y)
-    .value_counts()
+    y.value_counts()
     .sort_index()
+    .rename_axis(None)
     .rename({0: 'Normal = 0', 1: 'Other = 1'})
 )
 
 # Figure 3
-fig, ax, feature_names_reordered = correlation_heatmap(
-    X, feature_names, show=False
-)
+fig, ax, feature_names_reordered = correlation_heatmap(X, show=False)
 fig.savefig(FIG_DIR / "fig3_ctg_correlation_heatmap.pdf", bbox_inches="tight")
 plt.close(fig)
 
-# Standardization
-scaler = StandardScaler()
+# Standardization; the data frame keeps the feature names
+scaler = StandardScaler().set_output(transform="pandas")
 X_values = scaler.fit_transform(X)
 y_values = y.astype(int)
 
@@ -434,6 +432,7 @@ def model_wrapper(X):
 explainer = FlowExplainer(
     model_wrapper,
     X_values,
+    model_input='dataframe',
     nsamples=50,
     loss='squared_error',
     random_state=0,
@@ -457,6 +456,7 @@ dcor_status = 'PASS' if dcor_val < 0.10 else 'WARN - consider refitting flow'
 print(f'\n  MMD  threshold < 0.05  ->  {mmd_status}')
 print(f'  dCor threshold < 0.10  ->  {dcor_status}')
 
+# Latent coordinates are labelled by the feature each one is paired with.
 fig, axes = diagnostics_plot(
     explainer.diagnostics,
     feature_names=feature_names,
@@ -468,7 +468,7 @@ plt.close(fig)
 # Feature importance
 print(f'Computing FDFI attributions for all {X_values.shape[0]} CTG instances ...')
 print('Full-data binary distribution:')
-print(pd.Series(y_values).value_counts().sort_index().rename({0: 'Normal = 0', 1: 'Other = 1'}))
+print(y_values.value_counts().sort_index().rename_axis(None).rename({0: 'Normal = 0', 1: 'Other = 1'}))
 
 results = explainer(X_values)
 
@@ -486,13 +486,13 @@ print('\n' + '=' * 80)
 print('Feature Importance Results (Section 5.5)')
 print('=' * 80)
 print(
-    ci.summary_frame(feature_names=feature_names)[
+    ci.summary_frame()[
         ['estimate', 'se', 'ci_lower', 'pvalue_adj', 'reject_null']
     ].round(4).to_string()
 )
 
 importance_df = (
-    ci.summary_frame(feature_names=feature_names)
+    ci.summary_frame()
     .reset_index()
     .rename(columns={'estimate': 'phi', 'reject_null': 'reject_fdr'})
     [['feature', 'phi', 'se', 'reject_fdr', 'pvalue_adj', 'ranking']]
@@ -533,9 +533,7 @@ GROUP_COLOUR = {
 }
 
 fig, ax, importance_df = summary_bar(
-    ci.get_score(),
-    ci.get_se(),
-    feature_names,
+    ci,
     group_colors=GROUP_COLOUR,
     max_display=len(feature_names),
     show=False,
@@ -545,18 +543,10 @@ plt.close(fig)
 
 # Group-level inference
 clinical_groups = {
-    'FHR baseline & variability': [
-        feature_names.index(f) for f in ['LB', 'ASTV', 'MSTV', 'ALTV', 'MLTV', 'Variance']
-    ],
-    'Accelerations & decelerations': [
-        feature_names.index(f) for f in ['AC', 'FM', 'UC', 'DL', 'DS', 'DP']
-    ],
-    'Histogram morphology': [
-        feature_names.index(f) for f in ['Width', 'Min', 'Max', 'Nmax', 'Nzeros', 'Tendency']
-    ],
-    'FHR central tendency': [
-        feature_names.index(f) for f in ['Mode', 'Mean', 'Median']
-    ],
+    'FHR baseline & variability': ['LB', 'ASTV', 'MSTV', 'ALTV', 'MLTV', 'Variance'],
+    'Accelerations & decelerations': ['AC', 'FM', 'UC', 'DL', 'DS', 'DP'],
+    'Histogram morphology': ['Width', 'Min', 'Max', 'Nmax', 'Nzeros', 'Tendency'],
+    'FHR central tendency': ['Mode', 'Mean', 'Median'],
 }
 
 clinical_group_ci = results.conf_int(
@@ -578,12 +568,7 @@ print(group_ci_df.to_string())
 group_ci_df.to_csv(OUT_DIR / "case2_group_results.csv", index=False)
 
 # Figure 6
-fig, ax = confidence_interval_plot(
-    ci,
-    feature_names=feature_names,
-    max_display=20,
-    show=False,
-)
+fig, ax = confidence_interval_plot(ci, max_display=20, show=False)
 fig.savefig(FIG_DIR / "fig6_ctg_confidence_intervals.pdf", bbox_inches="tight")
 plt.close(fig)
 
@@ -598,9 +583,8 @@ print('percentiles:', np.nanpercentile(per_sample_phi_X, [0, 1, 5, 50, 95, 99, 1
 print('negative fraction:', negative_fraction)
 
 fig, ax = summary_plot(
-    per_sample_phi_X,
+    results,
     features=X_values,
-    feature_names=feature_names,
     max_display=len(feature_names),
     show=False,
 )
@@ -627,7 +611,7 @@ plt.close(fig)
 
 # Sampling methods, on the first 20 observations
 N_DEMO = 20
-X_demo = X_explain[:N_DEMO]
+X_demo = X_explain.iloc[:N_DEMO]
 
 sampling_methods = ['resample', 'permutation', 'normal']
 results_by_method = {}
@@ -641,8 +625,9 @@ for method in sampling_methods:
         model_wrapper,
         X_values,
         nsamples=50,
+        model_input='dataframe',
         loss='squared_error',
-            sampling_method=method,
+        sampling_method=method,
         random_state=0,
     )
     results_by_method[method] = explainer_sm(X_demo)

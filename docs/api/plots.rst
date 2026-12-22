@@ -12,7 +12,11 @@ Pass a result object to retain its labels. A named feature matrix must match
 the result's column order. Explicit ``feature_names`` override display labels.
 For ``summary_plot``, ``dependence_plot`` and ``waterfall_plot``, a feature
 frame must match the result's ``evaluation_index`` in order when available.
-A named row Series passed to ``waterfall_plot`` must identify the selected row.
+``waterfall_plot`` selects a row of a result or matrix with ``row``: an
+integer position, or a label of the evaluation index (integers are always
+positions, as with ``iloc``). A named row Series passed to it must identify
+the selected row. ``summary_bar`` also takes the result of ``conf_int()``,
+whose scores, standard errors and feature or group names it plots.
 Use the original evaluation frame or the tested rows in input order for
 cross-fitted results. An array on either side uses row positions.
 

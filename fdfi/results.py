@@ -338,9 +338,11 @@ class ExplanationResults(_ResultBase):
 
             - ``dict``: ``{group_name: features}``, with integer column
               indices or feature names, e.g. ``{"vitals": ["LB", "AC"]}``.
-            - ``numpy.ndarray``: 1-D array of length *d* with group labels.
+            - a vector of *d* group labels: a NumPy array or a list in feature
+              order, or a pandas Series indexed by the feature names.
             - ``pandas.DataFrame``: binary indicator matrix (features x
-              groups), indexed by the feature names or by positions.
+              groups), indexed by the feature names (aligned by name, in any
+              order) or by positions.
 
             With ``target='Z'``, latent coordinate *j* is named by feature *j*
             (or by ``Z<j>``).

@@ -119,9 +119,15 @@
   latent coordinates agree across folds (OT, EOT, or Flow with a shared
   ``flow_model``).
 - Groups in ``conf_int()`` can name their features:
-  ``groups={"vitals": ["LB", "AC"]}``. With ``target="Z"``, a group frame
-  or dictionary may use the feature names (latent coordinate *j* pairs with
-  feature *j*) or ``Z0``, ``Z1``, ...
+  ``groups={"vitals": ["LB", "AC"]}``, also mixed with column indices. A
+  vector of group labels may be a list or a pandas Series indexed by the
+  feature names, and a membership frame indexed by the feature names is
+  aligned by name in any order. With ``target="Z"``, groups may use the
+  feature names (latent coordinate *j* pairs with feature *j*) or ``Z0``,
+  ``Z1``, ...
+- ``waterfall_plot(results, row=...)`` accepts a label of the evaluation
+  index as well as a position; ``summary_bar()`` accepts the result of
+  ``conf_int()``.
 - ``OTExplainer``, ``EOTExplainer``, ``FlowExplainer`` and
   ``CrossFitExplainer`` are available from the top-level package
   (``from fdfi import OTExplainer``) as well as from ``fdfi.explainers``.
@@ -157,7 +163,10 @@
   margin 0, one-sided, fixed variance floor of Appendix B) instead of its own
   function, and sets the FDFI resampling pool with ``set_flow()``; the numbers
   are unchanged.
-- ``case_studies.py`` no longer suppresses warnings.
+- ``case_studies.py`` no longer suppresses warnings. Case study 2 keeps
+  the CTG data in a pandas data frame, so feature names reach the results,
+  tables and plots without being passed again, and its clinical groups are
+  defined by feature name.
 - The replication README states that the simulated covariates, drawn with
   NumPy's ``multivariate_normal``, are reproduced exactly on Linux x86-64 (the
   platform of the reported results) and differ on other platforms.

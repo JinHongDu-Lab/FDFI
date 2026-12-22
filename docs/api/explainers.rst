@@ -336,7 +336,8 @@ Groups can be specified as:
 
 - A ``dict`` mapping group names to lists of feature indices or feature
   names.
-- A 1-D ``numpy`` array of group labels (one per feature).
+- A vector of group labels, one per feature: a ``numpy`` array or a list
+  in feature order, or a ``pandas.Series`` indexed by the feature names.
 - A binary ``pandas.DataFrame`` (features × groups) — features may belong
   to multiple groups.
 

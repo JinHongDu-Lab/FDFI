@@ -74,11 +74,13 @@ probabilities in [0, 1].
 * A group dictionary maps each name to distinct features, given by
   zero-based indices or, with named input, by feature names, e.g.
   ``{"vitals": ["LB", "AC"]}``. With ``target="Z"``, latent coordinate *j*
-  is named by feature *j* (or by ``Z<j>``). Overlap between groups is
-  allowed. A label array needs one label per
-  coordinate. A binary membership frame needs one row per coordinate and
-  at least one member per group. A default zero-based index is positional.
-  Otherwise, with named input, match the target labels in order.
+  is named by feature *j* (or by ``Z<j>``). Indices and names may be mixed,
+  and overlap between groups is allowed. A label vector gives one group
+  label per coordinate: a NumPy array or a list in feature order, or a
+  pandas Series indexed by the feature names. A binary membership frame has
+  one row per coordinate and at least one member per group. A Series or
+  frame with a default zero-based index is positional; with named input, a
+  named index is aligned by feature name, in any order.
 * Use ``target="X"`` or ``"Z"``, and ``0 < alpha < 1``. Inference quantiles
   are also interior probabilities. A fixed variance floor with
   ``var_floor_c <= 0`` disables stabilization. A one-sided interval has one

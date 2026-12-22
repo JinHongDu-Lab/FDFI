@@ -191,8 +191,11 @@ def test_named_groups(data):
     for fn in (r.conf_int, lambda **kw: conf_int(X, **kw)):
         assert fn().names == list(X)
         assert fn(groups=groups).names == list(groups)
-        with pytest.raises(ValueError, match="index"):
-            fn(groups=groups.iloc[::-1])
+        # A membership frame is aligned by feature name, in any row order.
+        np.testing.assert_array_equal(
+            fn(groups=groups.iloc[::-1]).get_score(), fn(groups=groups).get_score())
+        with pytest.raises(ValueError, match="missing \\['weight'\\], unknown \\['height'\\]"):
+            fn(groups=groups.set_axis(["size", "age", "height"]))
     # Group members by feature name, the same groups as by position.
     by_name = {"first": ["size", "age"], "second": ["age", "weight"]}
     by_index = {"first": [0, 1], "second": [1, 2]}
@@ -208,12 +211,25 @@ def test_named_groups(data):
         r.conf_int(target="Z", groups=latent).get_score(),
         r.conf_int(target="Z", groups=groups).get_score())
     assert r.conf_int(target="Z", groups={"a": ["Z0", "Z2"]}).names == ["a"]
-    with pytest.raises(ValueError, match="index"):
-        r.conf_int(target="Z", groups=groups.iloc[::-1])
+    np.testing.assert_array_equal(
+        r.conf_int(target="Z", groups=groups.iloc[::-1]).get_score(),
+        r.conf_int(target="Z", groups=groups).get_score())
+    # Label vectors: an array or a list in feature order, or a Series by name.
+    labels = ["p", "p", "q"]
+    expected = r.conf_int(groups=np.array(labels)).get_score()
+    for vector in (labels, tuple(labels), pd.Series(labels, index=X.columns),
+                   pd.Series(labels[::-1], index=X.columns[::-1]), pd.Series(labels)):
+        assert r.conf_int(groups=vector).names == ["p", "q"]
+        np.testing.assert_array_equal(r.conf_int(groups=vector).get_score(), expected)
+    # Names and indices may be mixed within a group.
+    np.testing.assert_array_equal(
+        r.conf_int(groups={"a": ["size", 1]}).get_score(),
+        r.conf_int(groups={"a": [0, 1]}).get_score())
+    assert r.conf_int(groups={"a": "age"}).names == ["a"]
+    with pytest.raises(ValueError, match="one label per feature"):
+        r.conf_int(groups=["p", "q"])
     with pytest.raises(ValueError, match=r"not features: \['height'\]"):
         r.conf_int(groups={"a": ["size", "height"]})
-    with pytest.raises(ValueError, match="not features"):
-        r.conf_int(groups={"a": ["size", 0]})
     with pytest.raises(ValueError, match="duplicate"):
         r.conf_int(groups={"a": ["size", "size"]})
     with pytest.raises(ValueError, match="no feature names"):
@@ -282,3 +298,41 @@ def test_nullable_and_integer_columns():
     X.iloc[1, 0] = pd.NA
     with pytest.raises(ValueError, match="NaN"):
         OTExplainer(predict, X)
+
+
+def test_waterfall_row_by_position_or_label(data):
+    X, y = data
+    r = OTExplainer(predict, X, nsamples=3)(X, y)
+    try:
+        plots.waterfall_plot(r, X, row=2, show=False)
+        # Integers are positions, as with iloc; the integer labels 100, ... are not.
+        with pytest.raises(ValueError, match="integer position"):
+            plots.waterfall_plot(r, X, row=int(X.index[2]), show=False)
+        named = X.set_axis([f"id{i}" for i in range(len(X))])
+        rn = OTExplainer(predict, named, nsamples=3)(named, y.set_axis(named.index))
+        by_position = plots.waterfall_plot(rn, named, row=2, show=False)[1]
+        by_label = plots.waterfall_plot(rn, named, row="id2", show=False)[1]
+        assert [t.get_text() for t in by_position.get_yticklabels()] == [
+            t.get_text() for t in by_label.get_yticklabels()]
+        with pytest.raises(ValueError, match="label of the evaluation index"):
+            plots.waterfall_plot(rn, named, row="nobody", show=False)
+        with pytest.raises(ValueError, match="row must be an integer"):
+            plots.waterfall_plot(np.asarray(r.get_ueifs_X()), row="id2", show=False)
+    finally:
+        plt.close("all")
+
+
+def test_summary_bar_of_inference_results(data):
+    X, y = data
+    r = OTExplainer(predict, X, nsamples=3)(X, y)
+    ci = r.conf_int()
+    try:
+        frame = plots.summary_bar(ci, show=False)[2]
+        expected = plots.summary_bar(ci.get_score(), ci.get_se(), list(X), show=False)[2]
+        assert frame.equals(expected)
+        groups = r.conf_int(groups={"body": ["size", "weight"], "age": ["age"]})
+        assert set(plots.summary_bar(groups, show=False)[2].feature) == {"body", "age"}
+        unnamed = OTExplainer(predict, X.values, nsamples=3)(X.values).conf_int()
+        assert plots.summary_bar(unnamed, show=False)[2].feature.str.startswith("Feature").all()
+    finally:
+        plt.close("all")

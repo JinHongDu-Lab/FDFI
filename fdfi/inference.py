@@ -27,47 +27,99 @@ _MARGIN_METHODS = ("relative", "auto", "mixture", "gap", "fixed")
 _VAR_FLOOR_METHODS = ("auto", "none", "mixture", "fixed")
 
 
+def _is_index(member) -> bool:
+    return isinstance(member, (int, np.integer)) and not isinstance(member, (bool, np.bool_))
+
+
 def _member_indices(key, members, d: int, labelings: list) -> np.ndarray:
-    """Positions of the members of group ``key``: integer indices, or names
-    from one of ``labelings`` (tuples of ``d`` names)."""
-    if isinstance(members, str):
+    """Positions of the members of group ``key``: integer column indices or
+    feature names from one of ``labelings`` (tuples of ``d`` names), in any
+    mix."""
+    if isinstance(members, str) or not np.iterable(members):
         members = [members]
-    idx = np.asarray(members)
-    if idx.ndim != 1 or not idx.size:
+    members = list(np.asarray(members, dtype=object).ravel()) if isinstance(
+        members, np.ndarray) else list(members)
+    if not members:
         raise ValueError(
             f"groups[{key!r}] must be a nonempty vector of feature indices or names"
         )
-    if any(isinstance(i, (bool, np.bool_)) for i in members):
+    if any(isinstance(m, (bool, np.bool_)) for m in members):
         raise ValueError(f"groups[{key!r}] must not contain booleans")
-    if idx.dtype.kind in "iu":
-        if idx.min() < 0 or idx.max() >= d:
-            raise ValueError(
-                f"groups[{key!r}] indices must be in [0, {d}), got {idx}"
-            )
-    elif idx.dtype.kind in "UO":
+    names = [m for m in members if not _is_index(m)]
+    position = {}
+    if names:
         if not labelings:
             raise ValueError(
                 f"groups[{key!r}] names features, but these results have no "
                 "feature names; give integer column indices"
             )
-        for names in labelings:
-            position = {name: i for i, name in enumerate(names)}
-            if all(name in position for name in members):
-                idx = np.array([position[name] for name in members], dtype=int)
+        for labels in labelings:
+            candidate = {name: i for i, name in enumerate(labels)}
+            if all(name in candidate for name in names):
+                position = candidate
                 break
         else:
-            unknown = [name for name in members if name not in labelings[0]]
+            unknown = [name for name in names if name not in labelings[0]]
             raise ValueError(
-                f"groups[{key!r}] contains names that are not features: "
-                f"{unknown}"
+                f"groups[{key!r}] contains names that are not features: {unknown}"
             )
-    else:
-        raise ValueError(
-            f"groups[{key!r}] must be a nonempty vector of feature indices or names"
-        )
+    idx = []
+    for member in members:
+        if _is_index(member):
+            if not 0 <= member < d:
+                raise ValueError(
+                    f"groups[{key!r}] indices must be in [0, {d}), got {member}"
+                )
+            idx.append(int(member))
+        else:
+            idx.append(position[member])
+    idx = np.asarray(idx, dtype=int)
     if len(np.unique(idx)) != len(idx):
         raise ValueError(f"groups[{key!r}] contains duplicate features")
     return idx
+
+
+def _feature_order(index, d: int, labelings: list, what: str):
+    """Positions of the rows of a pandas object indexed by features.
+
+    A default index ``0..d-1`` is positional. A named index is aligned by
+    name with one of ``labelings``, in any order. Without feature names, the
+    rows are positional.
+    """
+    labels = tuple(index)
+    if len(labels) != d or not index.is_unique:
+        raise ValueError(f"{what} must have {d} unique feature rows, got {len(labels)}")
+    if labels == tuple(range(d)) or not labelings:
+        return np.arange(d)
+    for names in labelings:
+        if set(labels) == set(names):
+            position = {name: i for i, name in enumerate(names)}
+            return np.array([position[label] for label in labels], dtype=int)
+    missing = [name for name in labelings[0] if name not in set(labels)]
+    extra = [label for label in labels if label not in set(labelings[0])]
+    raise ValueError(
+        f"{what} index must list the features (in any order); "
+        f"missing {missing}, unknown {extra}"
+    )
+
+
+def _label_groups(labels) -> dict:
+    """``{label: positions}`` for a vector with one group label per feature."""
+    labels = np.asarray(labels)
+    if labels.dtype.kind in "fc" and not np.isfinite(labels).all():
+        raise ValueError("groups contains missing or nonfinite labels")
+    if any(label is None for label in labels.tolist()):
+        raise ValueError("groups contains missing labels")
+    try:
+        unique = np.unique(labels)
+        # Plain Python labels (str, int) rather than NumPy scalars.
+        return {
+            label.item() if isinstance(label, np.generic) else label:
+            np.flatnonzero(labels == label)
+            for label in unique
+        }
+    except (TypeError, ValueError) as exc:
+        raise ValueError("groups must contain comparable, nonmissing labels") from exc
 
 
 def normalize_groups(
@@ -75,9 +127,16 @@ def normalize_groups(
 ) -> dict:
     """Return ``{group_name: array of feature indices}`` for ``groups``.
 
-    ``groups`` is a dict ``{name: features}``, whose features are integer
-    indices or feature names, a 1-D array of ``d`` group labels, or a binary
-    pandas DataFrame (features x groups) whose index lists the features.
+    ``groups`` is one of
+
+    - a dict ``{name: features}``, whose features are integer column indices
+      or feature names, in any mix;
+    - a vector with one group label per feature: a NumPy array or a list in
+      feature order, or a pandas Series indexed by the feature names (in any
+      order) or by positions;
+    - a binary pandas DataFrame (features x groups), indexed by the feature
+      names (in any order) or by positions.
+
     ``aliases`` are other accepted labelings of the features, such as the
     latent coordinates ``Z0``, ``Z1``, ...
     """
@@ -89,38 +148,35 @@ def normalize_groups(
             key: _member_indices(key, members, d, labelings)
             for key, members in groups.items()
         }
-    elif isinstance(groups, np.ndarray):
-        if groups.shape != (d,):
-            raise ValueError(
-                f"groups must have one label per feature ({d}), got {groups.shape}"
-            )
-        if groups.dtype.kind in "fc" and not np.isfinite(groups).all():
-            raise ValueError("groups contains missing or nonfinite labels")
-        try:
-            labels = np.unique(groups)
-            result = {label: np.flatnonzero(groups == label) for label in labels}
-        except (TypeError, ValueError) as exc:
-            raise ValueError(
-                "groups must contain comparable, nonmissing labels"
-            ) from exc
-        if any(label is None for label in labels):
-            raise ValueError("groups contains missing labels")
     elif hasattr(groups, "columns"):
         names = check.columns(groups, "groups")
-        if len(groups) != d or not groups.index.is_unique:
-            raise ValueError(
-                f"groups must have {d} unique feature rows, got {groups.shape}"
-            )
-        index = tuple(groups.index)
-        if labelings and index != tuple(range(d)) and index not in labelings:
-            check.check_columns(index, labelings[0], "groups index")
+        order = _feature_order(groups.index, d, labelings, "groups")
         membership = check.numeric(groups, "groups")
         if not np.isin(membership, [0, 1]).all():
             raise ValueError("groups membership must be binary (0 or 1)")
-        result = {key: np.flatnonzero(col) for key, col in zip(names, membership.T)}
+        result = {
+            key: np.sort(order[np.flatnonzero(col)])
+            for key, col in zip(names, membership.T)
+        }
+    elif hasattr(groups, "iloc") and np.ndim(groups) == 1:
+        order = _feature_order(groups.index, d, labelings, "groups")
+        labels = np.empty(d, dtype=object)
+        labels[order] = groups.to_numpy(dtype=object)
+        values = groups.to_numpy()
+        if values.dtype != object:
+            labels = labels.astype(values.dtype)
+        result = _label_groups(labels)
+    elif isinstance(groups, (np.ndarray, list, tuple)):
+        if np.shape(groups) != (d,):
+            raise ValueError(
+                f"groups must have one label per feature ({d}), got shape "
+                f"{np.shape(groups)}"
+            )
+        result = _label_groups(groups)
     else:
         raise TypeError(
-            f"groups must be dict, 1D array, or DataFrame, got {type(groups)}"
+            "groups must be a dict, a vector of group labels (array, list or "
+            f"Series), or a DataFrame, got {type(groups).__name__}"
         )
     if not result or any(not len(idx) for idx in result.values()):
         raise ValueError("groups must contain at least one group and no empty groups")
