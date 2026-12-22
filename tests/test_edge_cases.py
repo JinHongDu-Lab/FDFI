@@ -105,9 +105,9 @@ def test_partial_and_overlapping_test_folds(frame):
     assert r.get_ueifs_X().shape == (3, 3)
     check_plots(r, expected)
     pooled = cf(frame)
-    assert pooled.evaluation_index is None
-    with pytest.raises(ValueError, match="pseudo|ensemble|contribution"):
-        plots.summary_plot(pooled, frame, show=False)
+    # New data: each row's contributions are averaged over the fold explainers.
+    assert pooled.evaluation_index.equals(frame.index)
+    check_plots(pooled, frame)
 
 
 def test_invalid_index_metadata():

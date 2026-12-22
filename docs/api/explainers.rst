@@ -394,7 +394,7 @@ intervals even when the sample size is small.
 .. code-block:: python
 
    # After cross-fitting, predict on unseen data
-   results_new = cf(X_test)     # averages across all fold explainers
+   results_new = cf(X_test)     # averages each row's UEIFs across the fold explainers
 
 .. warning::
 
@@ -407,10 +407,11 @@ intervals even when the sample size is small.
    n_folds=results.n_folds)`` (each feature its own group, so that, as in
    ``Crossfitting``, a feature with a negative mean is set to 0).
 
-   ``results_new = cf(X_test)`` keeps only the averaged estimates and pooled
-   standard errors of the fold explainers, so ``get_ueifs_X()``,
-   ``get_ueifs_Z()`` and ``results_new.conf_int(groups=...)`` raise
-   ``ValueError``; feature-level ``conf_int()`` works.
+   ``results_new = cf(X_test)`` averages, for each row of ``X_test``, the
+   per-sample UEIFs of the fold explainers and stores them, so its results
+   behave like those of a single explainer: ``get_ueifs_X()``,
+   ``get_ueifs_Z()`` and every ``conf_int()`` option work, and
+   ``results_new.n_folds`` is 1 because ``X_test`` is not split.
 
 Group Importance
 ----------------
@@ -418,9 +419,7 @@ Group Importance
 The results of all explainer classes support group-level feature importance
 via the ``groups`` argument of ``results.conf_int()``, which aggregates the
 per-sample UEIFs held by the results to group-level importance, standard
-errors, and p-values. The results of ``Crossfitting`` on new data
-(``cf(X_new)``) hold no per-sample UEIFs and support feature-level
-inference only.
+errors, and p-values.
 
 Groups can be specified as:
 

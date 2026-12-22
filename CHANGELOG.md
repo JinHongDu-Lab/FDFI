@@ -14,10 +14,7 @@
   ``explainer.conf_int()``, ``explainer.summary()`` and the deprecated
   ``explainer.group_importance()`` were removed; replace
   ``explainer(X); explainer.conf_int(...)`` with
-  ``results = explainer(X); results.conf_int(...)``. The results of
-  ``Crossfitting`` on new data (``cf(X_new)``) hold no pseudo outcomes, so
-  ``get_ueifs_X()``, ``get_ueifs_Z()`` and group inference on them raise
-  ``ValueError`` with the reason. The results of ``cf()`` record the number
+  ``results = explainer(X); results.conf_int(...)``. The results of ``cf()`` record the number
   of folds ``results.n_folds``; their pseudo outcomes are pooled over the
   folds, so inference from them uses ``results.conf_int()`` or
   ``fdfi.inference.conf_int(ueifs, groups=np.arange(d),
@@ -80,9 +77,17 @@
   the estimate of a tested unit (``z = 0``, ``p = 0.5`` despite an interval
   above 0). **Breaking:** default decisions change; pass
   ``margin_method='auto'`` and ``var_floor_method='mixture'`` for the
-  0.2.1 defaults. The results of ``Crossfitting`` on new data keep no
-  per-observation contributions, so there ``conf_int()`` needs
-  ``margin_method='fixed'``.
+  0.2.1 defaults.
+- **Crossfitting on new data keeps per-observation contributions**:
+  ``cf(X_new)`` now averages, for each row, the pseudo outcomes of the fold
+  explainers, as ``cf()`` does for a row held out more than once, and stores
+  them. Estimates are unchanged; standard errors are those of the averaged
+  pseudo outcomes over ``sqrt(n)`` (``results.n_folds`` is 1, as ``X_new`` is
+  not split) instead of the root mean square of the fold standard errors,
+  which ignored the averaging and was conservative. ``get_ueifs_X()``,
+  ``get_ueifs_Z()``, group inference, the relative margin and the
+  observation-level plots work on these results, with the row labels of
+  ``X_new``.
 - **Variance floor only where needed**: the new default
   ``var_floor_method='auto'`` uses no floor with the relative margin and the
   mixture floor with the other margins; ``'none'`` turns the floor off.

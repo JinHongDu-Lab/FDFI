@@ -5,6 +5,7 @@ import pytest
 
 from fdfi.explainers import Crossfitting, EOTExplainer, OTExplainer
 from fdfi.inference import _gap_margin
+from fdfi.inference import conf_int
 from fdfi.results import ConfIntResults
 
 
@@ -101,23 +102,31 @@ def test_crossfit_group_se_matches_feature_se():
     np.testing.assert_allclose(direct.get_se(), ci_groups.get_se())
 
 
-def test_crossfit_groups_unavailable_after_new_data():
+def test_crossfit_new_data_averages_fold_contributions():
     X, y = _linear_data(n=200)
     cf = Crossfitting(_model, X, explainer_class=OTExplainer, cv=2, y=y,
                       nsamples=5, random_state=0)
     crossfit = cf()
+    # Fixed per-fold contributions, so that the average can be checked.
+    rng = np.random.default_rng(1)
+    folds = [(rng.normal(size=(50, 4)), rng.normal(size=(50, 4)))
+             for _ in cf.fold_explainers]
+    for fold, contributions in zip(cf.fold_explainers, folds):
+        fold._ueifs = lambda X_, y_, c=contributions: c
     new = cf(X[:50], y=y[:50])
-    assert isinstance(new.conf_int(target="X", margin_method="fixed"), ConfIntResults)
-    # The relative margin needs the pseudo outcomes of each observation.
-    with pytest.raises(ValueError, match="margin_method='fixed'"):
-        new.conf_int()
-    assert crossfit.n_folds == 2 and new.n_folds == 2
-    for call in (lambda: new.conf_int(target="X", groups={"a": [0, 1]}),
-                 new.get_ueifs_X, new.get_ueifs_Z):
-        with pytest.raises(ValueError, match=r"Crossfitting on new data \(cf\(X_new\)\)"):
-            call()
-    assert f"Number of units: {X.shape[1]}" in new.conf_int(
-        margin_method="fixed"
-    ).summary().as_text()
+    expected_X = np.mean([u for u, _ in folds], axis=0)
+    expected_Z = np.mean([u for _, u in folds], axis=0)
+    np.testing.assert_allclose(new.get_ueifs_X(), expected_X)
+    np.testing.assert_allclose(new.get_ueifs_Z(), expected_Z)
+    np.testing.assert_allclose(new.get_phi_X(), expected_X.mean(axis=0))
+    np.testing.assert_allclose(new.get_se_X(),
+                               expected_X.std(axis=0, ddof=1) / np.sqrt(50))
+    # X_new is not split: one fold, plain sqrt(n), as for a single explainer.
+    assert crossfit.n_folds == 2 and new.n_folds == 1
+    ci = new.conf_int()
+    assert ci.settings["margin_method"] == "relative"
+    np.testing.assert_allclose(ci.get_se(), conf_int(expected_X).get_se())
+    assert new.conf_int(target="X", groups={"a": [0, 1]}).names == ["a"]
+    assert f"Number of units: {X.shape[1]}" in ci.summary().as_text()
     # The cross-fitted results keep their own pseudo outcomes.
     assert crossfit.conf_int(target="X", groups={"a": [0, 1]}).names == ["a"]

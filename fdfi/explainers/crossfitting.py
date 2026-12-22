@@ -10,15 +10,6 @@ from ..results import ExplanationResults
 from .ot import OTExplainer
 
 
-# Why the results of Crossfitting on new data hold no pseudo outcomes.
-_NO_UEIFS_NEW_DATA = (
-    "These results come from Crossfitting on new data (cf(X_new)): each of the "
-    "{K} fold explainers computes pseudo outcomes for X_new, and only their "
-    "averaged estimates and pooled standard errors are kept, so there are no "
-    "pseudo outcomes of each observation. get_ueifs_X(), get_ueifs_Z() and group "
-    "inference (conf_int(groups=...)) need them; use the results of cf(), the "
-    "cross-fitted run on the data, or explain X_new with a single explainer."
-)
 
 
 class Crossfitting(Explainer):
@@ -44,11 +35,14 @@ class Crossfitting(Explainer):
     groups=np.arange(d), n_folds=results.n_folds)``, where each feature is
     its own group, so that a feature with a negative mean is set to 0.
 
-    The results of scoring new data (``explainer(X_new)``) average the
-    estimates of the fold explainers and pool their standard errors, and keep
-    no pseudo outcomes of each observation: they support feature-level
-    ``conf_int()``, while ``get_ueifs_X()``, ``get_ueifs_Z()`` and
-    ``conf_int(groups=...)`` raise ``ValueError``.
+    The results of scoring new data (``explainer(X_new)``) average, for each
+    observation, the pseudo outcomes of the K fold explainers, as the
+    cross-fitted run does for an observation held out more than once. The
+    estimates are the means of these averaged pseudo outcomes and the
+    standard errors their standard deviations over ``sqrt(n)``, as for a
+    single explainer: ``X_new`` is not split, so ``results.n_folds`` is 1.
+    ``get_ueifs_X()``, ``get_ueifs_Z()`` and every ``conf_int()`` option are
+    available.
 
     Parameters
     ----------
@@ -393,50 +387,39 @@ class Crossfitting(Explainer):
         ExplanationResults
             Importance and uncertainty on the new data.
         """
+        index = X.index if hasattr(X, "columns") else None
         X, y, names = self._evaluation(X, y)
         if not self.fold_explainers:
             # No fold explainers yet — run cross-fitting first
             self._crossfit()
 
-        n = X.shape[0]
-        phi_X_list, phi_Z_list = [], []
-        se_X_list, se_Z_list = [], []
-
+        # Every fold explainer scores every row of X; average each row's
+        # pseudo outcomes over the folds (CPI for FlowExplainer method='both'),
+        # as the cross-fitted run does for a row held out more than once.
+        ueifs_X = ueifs_Z = None
         for fold_exp in self.fold_explainers:
-            # The fold's own estimates (CPI for FlowExplainer method='both'),
-            # as in the cross-fitted run.
-            r = self._moments(*fold_exp._ueifs(X, y))
-            phi_X_list.append(r["phi_X"])
-            phi_Z_list.append(r["phi_Z"])
-            se_X_list.append(r["se_X"])
-            se_Z_list.append(r["se_Z"])
-
+            fold_X, fold_Z = fold_exp._ueifs(X, y)
+            if ueifs_X is None:
+                ueifs_X, ueifs_Z = np.array(fold_X, dtype=float), np.array(fold_Z, dtype=float)
+            else:
+                ueifs_X += fold_X
+                ueifs_Z += fold_Z
         K = len(self.fold_explainers)
-        phi_X = np.mean(phi_X_list, axis=0)
-        phi_Z = np.mean(phi_Z_list, axis=0)
+        ueifs_X /= K
+        ueifs_Z /= K
 
-        # Pooled SE: sqrt( mean of se_k^2 ) — accounts for within-fold variance
-        se_X = np.sqrt(np.mean(np.array(se_X_list) ** 2, axis=0))
-        se_Z = np.sqrt(np.mean(np.array(se_Z_list) ** 2, axis=0))
-
-        std_X = se_X * np.sqrt(n)
-        std_Z = se_Z * np.sqrt(n)
-
-        results = {
-            "phi_X": phi_X,
-            "std_X": std_X,
-            "se_X": se_X,
-            "phi_Z": phi_Z,
-            "std_Z": std_Z,
-            "se_Z": se_Z,
-        }
+        # The rows of X are not split, so the standard errors use sqrt(n), as
+        # for a single explainer, and the results report one fold.
+        results = self._moments(ueifs_X, ueifs_Z)
+        results.update(ueifs_X=ueifs_X, ueifs_Z=ueifs_Z)
+        n = X.shape[0]
         self._last_n = n
         return ExplanationResults(
             results,
             explainer_name=type(self).__name__,
             n=n,
-            n_folds=K,
-            no_ueifs_reason=_NO_UEIFS_NEW_DATA.format(K=K),
+            n_folds=1,
+            evaluation_index=index,
             feature_names=names,
             method=self._fold_method(),
         )

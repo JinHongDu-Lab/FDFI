@@ -86,10 +86,11 @@ call; the explainer does not keep them.
    n_folds=results.n_folds)`` (each feature its own group, so that, as in
    ``Crossfitting``, a feature with a negative mean is set to 0).
 
-   The results of ``Crossfitting`` on new data (``cf(X_new)``) average the
-   estimates of the fold explainers and keep no per-sample UEIFs, so
-   ``get_ueifs_X()``, ``get_ueifs_Z()`` and ``conf_int(groups=...)`` raise
-   ``ValueError``; feature-level ``conf_int()`` works.
+   ``Crossfitting`` on new data (``cf(X_new)``) averages, for each row of ``X_new``, the per-sample UEIFs of
+   the fold explainers and stores them, so its results behave like those of
+   a single explainer: ``get_ueifs_X()``, ``get_ueifs_Z()`` and every
+   ``conf_int()`` option work, and ``results_new.n_folds`` is 1 because
+   ``X_new`` is not split.
 
 These are used by :func:`~fdfi.plots.summary_plot` (beeswarm),
 :func:`~fdfi.plots.waterfall_plot`, :func:`~fdfi.plots.force_plot`,

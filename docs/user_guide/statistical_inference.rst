@@ -103,8 +103,8 @@ data frame from ``ci.summary_frame()`` holds the same results; there, read
      - Behaviour
    * - ``'relative'`` (default)
      - ``m = margin_fraction * total``, with ``margin_fraction=0.01``. Needs
-       the per-observation contributions, which the results of
-       ``Crossfitting`` on new data do not keep.
+       the per-observation contributions, which every explainer's results
+       hold.
    * - ``'fixed'``
      - Use the provided ``margin`` value, prespecified on the scale of the
        importance.
