@@ -252,10 +252,10 @@ def test_cross_fitted_inference_from_one_explainer_per_fold():
     X = rng.normal(size=(n, d))
     y = X[:, 0] + 0.5 * X[:, 1] + rng.normal(scale=0.5, size=n)
     ueifs = np.empty((n, d))
-    for train, test in KFold(K, shuffle=True, random_state=0).split(X):
+    for k, (train, test) in enumerate(KFold(K, shuffle=True, random_state=0).split(X)):
         coef = np.linalg.lstsq(X[train], y[train], rcond=None)[0]
         explainer = OTExplainer(lambda Z, c=coef: Z @ c, X[train], nsamples=5,
-                                random_state=0)
+                                random_state=k)
         ueifs[test] = explainer(X[test], y=y[test]).get_ueifs_X()
     ci = conf_int(ueifs, n_folds=K, margin_method="fixed", var_floor_method="none")
     np.testing.assert_allclose(ci.get_score(), ueifs.mean(axis=0))

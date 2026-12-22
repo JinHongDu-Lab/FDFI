@@ -509,13 +509,16 @@ def conf_int(
 
     For cross-fitted inference, fit an explainer (model, transformation and
     resampling pool) on the training rows of each of ``K`` folds, stack the
-    contributions of its held-out rows, and pass them with ``n_folds=K``:
+    contributions of its held-out rows, and pass them with ``n_folds=K``.
+    Give each fold explainer its own ``random_state``, so that the folds use
+    independent Monte Carlo draws:
 
     >>> from sklearn.model_selection import KFold
     >>> ueifs = np.empty((n, d))
-    >>> for train, test in KFold(5, shuffle=True, random_state=0).split(X):
+    >>> folds = KFold(5, shuffle=True, random_state=0).split(X)
+    >>> for k, (train, test) in enumerate(folds):
     ...     model = RandomForestRegressor().fit(X[train], y[train])
-    ...     explainer = OTExplainer(model.predict, X[train])
+    ...     explainer = OTExplainer(model.predict, X[train], random_state=k)
     ...     ueifs[test] = explainer(X[test], y=y[test]).get_ueifs_X()
     >>> ci = conf_int(ueifs, n_folds=5)
 

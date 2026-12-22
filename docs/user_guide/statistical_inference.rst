@@ -236,13 +236,19 @@ held-out rows, and pass the stacked contributions to
 
    K = 5
    ueifs = np.empty(X.shape)
-   for train, test in KFold(K, shuffle=True, random_state=0).split(X):
+   folds = KFold(K, shuffle=True, random_state=0).split(X)
+   for k, (train, test) in enumerate(folds):
        model = clone(estimator).fit(X[train], y[train])
-       explainer = OTExplainer(model.predict, X[train], nsamples=50)
+       # A distinct seed per fold, so that the folds use independent draws.
+       explainer = OTExplainer(model.predict, X[train], nsamples=50,
+                               random_state=k)
        ueifs[test] = explainer(X[test], y=y[test]).get_ueifs_X()
    ci = conf_int(ueifs, n_folds=K)          # also with groups=...
    print(ci.summary())
 
+Give each fold explainer its own ``random_state``: with the default seed,
+every fold would reuse the same Monte Carlo draws, the pooled contributions
+would not be independent, and the standard errors would be too small.
 Every option of ``conf_int`` (groups, margins, variance floor) applies to
 the pooled contributions. This replaces the ``Crossfitting`` wrapper of
 earlier versions, which fitted the transformation on all rows.
