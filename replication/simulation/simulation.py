@@ -25,7 +25,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.utils import shuffle
 
-from fdfi.explainers import EOTExplainer, FlowExplainer, OTExplainer
+from fdfi.explainers import CrossFitExplainer, EOTExplainer, FlowExplainer, OTExplainer
 from fdfi.results import ExplanationResults
 
 
@@ -387,14 +387,30 @@ def _feature_rows(
     ]
 
 
+class _Forest(RandomForestRegressor):
+    """A random forest fitted in parallel that predicts serially.
+
+    Serial prediction sums the trees in a fixed order, so predictions do not
+    depend on thread scheduling, and it avoids joblib overhead on repeated
+    small predicts. The trees, and hence the predictions, are those of
+    ``RandomForestRegressor`` with the same settings.
+    """
+
+    def fit(self, X, y, sample_weight=None):
+        self.set_params(n_jobs=-1)
+        super().fit(X, y, sample_weight=sample_weight)
+        self.set_params(n_jobs=1)
+        return self
+
+
 def _make_predictor(seed: int, n_estimators: int) -> RandomForestRegressor:
-    """Return a predictor configured for parallel fitting."""
-    return RandomForestRegressor(
+    """Return an unfitted predictor, fitted in parallel and predicting serially."""
+    return _Forest(
         n_estimators=n_estimators,
         max_depth=None,
         min_samples_leaf=5,
         random_state=seed,
-        n_jobs=-1,
+        n_jobs=1,
     )
 
 
@@ -404,10 +420,8 @@ def _fit_predictor(
     seed: int,
     n_estimators: int,
 ) -> RandomForestRegressor:
-    """Fit in parallel, then avoid joblib overhead on repeated small predicts."""
-    predictor = _make_predictor(seed, n_estimators).fit(X, y)
-    predictor.set_params(n_jobs=1)
-    return predictor
+    """Fit a predictor on ``(X, y)``."""
+    return _make_predictor(seed, n_estimators).fit(X, y)
 
 
 def _fit_crossfit_predictors(
@@ -580,49 +594,59 @@ def _crossfit_transformed(
     resampling_version: str,
     X: np.ndarray,
     y: np.ndarray,
-    folds: list[tuple[np.ndarray, np.ndarray, RandomForestRegressor]],
     seed: int,
     nsamples: int,
+    n_estimators: int,
+    n_folds: int = N_FOLDS,
     flow_model=None,
 ) -> dict[str, object]:
-    """Cross-fit an OT, EOT, or Flow explainer and retain held-out UEIFs."""
-    ueifs = np.zeros_like(X, dtype=float)
-    for fold_number, (train_idx, test_idx, predictor) in enumerate(folds):
-        common = {
-            "model": predictor.predict,
-            "data": X[train_idx],
-            "nsamples": nsamples,
-            "random_state": seed + fold_number,
-            "loss": "squared_error",
-            "compute_diagnostics": False,
-        }
-        if family == "DFI-OT":
-            explainer = OTExplainer(**common)
-        elif family == "DFI-EOT":
-            # EOT is a JSS extension, not a method in the original Experiment 1.
-            # Retain the existing manuscript draft epsilon until that extension
-            # receives its own sensitivity analysis.
-            explainer = EOTExplainer(epsilon=0.001, **common)
-        elif family == "FDFI":
-            if flow_model is None:
-                raise ValueError("FDFI requires the shared auxiliary flow model")
-            explainer = FlowExplainer(
-                fit_flow=False,
-                verbose=False,
-                jacobian_mode="avg_sq",
-                jacobian_n_samples=len(test_idx),
-                **common,
-            )
-            # The reference estimator resamples latent values encoded from the
-            # current training fold while reusing the auxiliary-trained flow;
-            # set_flow() encodes the explainer's data, the training fold.
-            explainer.set_flow(flow_model)
-        else:
-            raise ValueError(f"unknown DFI/FDFI family: {family}")
-        results = explainer(X[test_idx], y=y[test_idx])
-        # Both averagings come from the same draws; keep the one of this run.
-        ueifs[test_idx] = np.asarray(results.get_ueifs_X(averaging=resampling_version))
-    return _benchmark_inference(ueifs, y)
+    """Cross-fit an OT, EOT, or Flow explainer with CrossFitExplainer.
+
+    In each fold of the same shuffled KFold as the baselines, it fits the
+    random forest (the same trees as the baselines' predictor of that fold),
+    the transformation and the resampling pool on the training half, and
+    explains the held-out half; the fold explainers use the seeds
+    ``seed + fold``.
+    """
+    common = {
+        "nsamples": nsamples,
+        "loss": "squared_error",
+        "compute_diagnostics": False,
+    }
+    if family == "DFI-OT":
+        explainer_class = OTExplainer
+    elif family == "DFI-EOT":
+        # EOT is a JSS extension, not a method in the original Experiment 1.
+        # Retain the existing manuscript draft epsilon until that extension
+        # receives its own sensitivity analysis.
+        explainer_class = EOTExplainer
+        common["epsilon"] = 0.001
+    elif family == "FDFI":
+        if flow_model is None:
+            raise ValueError("FDFI requires the shared auxiliary flow model")
+        # The auxiliary-trained flow is shared by the folds; each fold
+        # explainer resamples latent values encoded from its training half.
+        # The squared Jacobian is averaged over all held-out rows.
+        explainer_class = FlowExplainer
+        common.update(
+            flow_model=flow_model,
+            fit_flow=False,
+            verbose=False,
+            jacobian_mode="avg_sq",
+            jacobian_n_samples=len(X),
+        )
+    else:
+        raise ValueError(f"unknown DFI/FDFI family: {family}")
+    explainer = CrossFitExplainer(
+        _make_predictor(seed, n_estimators),
+        explainer_class=explainer_class,
+        cv=KFold(n_splits=n_folds, shuffle=True, random_state=seed),
+        random_state=[seed + fold for fold in range(n_folds)],
+        **common,
+    )
+    results = explainer(X, y)
+    # Both averagings come from the same draws; keep the one of this run.
+    return _benchmark_inference(np.asarray(results.get_ueifs_X(averaging=resampling_version)), y)
 
 
 def _scenarios(cfg: dict[str, object]) -> list[dict[str, object]]:
@@ -1395,9 +1419,10 @@ def run_experiment(mode: str, results_dir: Path, tables_dir: Path, metadata_dir:
                             version,
                             X,
                             y,
-                            folds,
                             seed,
                             int(cfg["nsamples"]),
+                            int(cfg["predictor"]["n_estimators"]),
+                            int(cfg["n_folds"]),
                             flow_model=flow_model,
                         )
                         runtime = predictor_runtime + time.perf_counter() - started

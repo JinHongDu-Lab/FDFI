@@ -334,7 +334,8 @@ errors, and p-values.
 
 Groups can be specified as:
 
-- A ``dict`` mapping group names to lists of feature indices.
+- A ``dict`` mapping group names to lists of feature indices or feature
+  names.
 - A 1-D ``numpy`` array of group labels (one per feature).
 - A binary ``pandas.DataFrame`` (features × groups) — features may belong
   to multiple groups.

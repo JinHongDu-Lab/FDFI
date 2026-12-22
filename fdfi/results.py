@@ -335,9 +335,15 @@ class ExplanationResults(_ResultBase):
             Which space to use: 'X' (original) or 'Z' (latent).
         groups : dict, numpy.ndarray, or pandas.DataFrame, optional
             Group assignment for features. Accepts:
-            - ``dict``: ``{group_name: [feature_indices]}``
+
+            - ``dict``: ``{group_name: features}``, with integer column
+              indices or feature names, e.g. ``{"vitals": ["LB", "AC"]}``.
             - ``numpy.ndarray``: 1-D array of length *d* with group labels.
-            - ``pandas.DataFrame``: binary indicator matrix (features x groups).
+            - ``pandas.DataFrame``: binary indicator matrix (features x
+              groups), indexed by the feature names or by positions.
+
+            With ``target='Z'``, latent coordinate *j* is named by feature *j*
+            (or by ``Z<j>``).
         threshold_null : bool, default=True
             Zero out per-feature uncentered UEIFs with negative mean before summing.
         multitest_method : str, optional
@@ -422,7 +428,15 @@ class ExplanationResults(_ResultBase):
         target = self._check_target(target)
         suffix = _suffix(self._averaging(averaging))
         if f"phi_{target}" not in self._data:
-            raise ValueError(f"These results hold no {target}-space estimates.")
+            raise ValueError(
+                f"These results hold no {target}-space estimates"
+                + (
+                    "; cross-fitted flows trained on each fold define unrelated "
+                    "latent coordinates (pass a shared flow_model to keep them)."
+                    if target == "Z" and "cross-fitted" in self.explainer_name
+                    else "."
+                )
+            )
         check.boolean(threshold_null, "threshold_null")
         n = self.n or 0
         if n < 2:
@@ -445,11 +459,15 @@ class ExplanationResults(_ResultBase):
             if self.n_folds > 1:
                 root_n *= np.sqrt((self.n_folds - 1) / self.n_folds)
         if groups is not None:
+            # Latent coordinate j pairs with feature j, so latent groups can
+            # be given by feature names as well as by Z0, Z1, ...
+            named = self.feature_names is not None
             names, units = group_contributions(
                 ueifs,
                 groups,
                 threshold_null,
-                self._names(target) if self.feature_names is not None else None,
+                self.feature_names,
+                (self._names("Z"),) if named and target == "Z" else (),
             )
             phi_hat = units.mean(axis=0)
             se_raw = units.std(axis=0, ddof=1) / root_n
@@ -745,6 +763,19 @@ class ConfIntResults(_ResultBase):
             cols, index=pd.Index(names, name=label, tupleize_cols=False)
         )
 
+    _SUMMARY_SETTINGS = ("alpha", "alternative", "multitest_method", "margin", "margin_method")
+
+    def _require_settings(self, what: str, keys: Sequence[str] = _SUMMARY_SETTINGS) -> None:
+        """Raise a clear error when settings that ``what`` reads are missing."""
+        missing = [key for key in keys if key not in self.settings]
+        if missing:
+            raise ValueError(
+                f"{what} needs the settings recorded by conf_int(), but "
+                f"{', '.join(missing)} {'is' if len(missing) == 1 else 'are'} "
+                "missing; create ConfIntResults with results.conf_int(), or pass "
+                "these settings to its constructor."
+            )
+
     def summary(self) -> "FeatureImportanceSummary":
         """Return these results as a formatted table.
 
@@ -752,6 +783,7 @@ class ConfIntResults(_ResultBase):
         ``as_text()``, ``as_latex()`` and ``as_html()`` export it. The
         settings and the results are in its ``settings`` and ``table``.
         """
+        self._require_settings("summary()")
         return FeatureImportanceSummary(self)
 
     def __repr__(self) -> str:

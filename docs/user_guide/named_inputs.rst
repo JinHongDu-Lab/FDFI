@@ -71,8 +71,11 @@ probabilities in [0, 1].
 * For label-free Brier and log losses the reference is a probability in
   [0, 1]. When supplied, observed binary responses must be 0 or 1. Use
   ``zero_one`` with observed binary labels.
-* A group dictionary maps each name to distinct zero-based feature indices.
-  Overlap between groups is allowed. A label array needs one label per
+* A group dictionary maps each name to distinct features, given by
+  zero-based indices or, with named input, by feature names, e.g.
+  ``{"vitals": ["LB", "AC"]}``. With ``target="Z"``, latent coordinate *j*
+  is named by feature *j* (or by ``Z<j>``). Overlap between groups is
+  allowed. A label array needs one label per
   coordinate. A binary membership frame needs one row per coordinate and
   at least one member per group. A default zero-based index is positional.
   Otherwise, with named input, match the target labels in order.

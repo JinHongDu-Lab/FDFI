@@ -27,35 +27,68 @@ _MARGIN_METHODS = ("relative", "auto", "mixture", "gap", "fixed")
 _VAR_FLOOR_METHODS = ("auto", "none", "mixture", "fixed")
 
 
+def _member_indices(key, members, d: int, labelings: list) -> np.ndarray:
+    """Positions of the members of group ``key``: integer indices, or names
+    from one of ``labelings`` (tuples of ``d`` names)."""
+    if isinstance(members, str):
+        members = [members]
+    idx = np.asarray(members)
+    if idx.ndim != 1 or not idx.size:
+        raise ValueError(
+            f"groups[{key!r}] must be a nonempty vector of feature indices or names"
+        )
+    if any(isinstance(i, (bool, np.bool_)) for i in members):
+        raise ValueError(f"groups[{key!r}] must not contain booleans")
+    if idx.dtype.kind in "iu":
+        if idx.min() < 0 or idx.max() >= d:
+            raise ValueError(
+                f"groups[{key!r}] indices must be in [0, {d}), got {idx}"
+            )
+    elif idx.dtype.kind in "UO":
+        if not labelings:
+            raise ValueError(
+                f"groups[{key!r}] names features, but these results have no "
+                "feature names; give integer column indices"
+            )
+        for names in labelings:
+            position = {name: i for i, name in enumerate(names)}
+            if all(name in position for name in members):
+                idx = np.array([position[name] for name in members], dtype=int)
+                break
+        else:
+            unknown = [name for name in members if name not in labelings[0]]
+            raise ValueError(
+                f"groups[{key!r}] contains names that are not features: "
+                f"{unknown}"
+            )
+    else:
+        raise ValueError(
+            f"groups[{key!r}] must be a nonempty vector of feature indices or names"
+        )
+    if len(np.unique(idx)) != len(idx):
+        raise ValueError(f"groups[{key!r}] contains duplicate features")
+    return idx
+
+
 def normalize_groups(
-    groups: Union[dict, np.ndarray, Any], d: int, feature_names=None
+    groups: Union[dict, np.ndarray, Any], d: int, feature_names=None, aliases=()
 ) -> dict:
     """Return ``{group_name: array of feature indices}`` for ``groups``.
 
-    ``groups`` is a dict ``{name: indices}``, a 1-D array of ``d`` group
-    labels, or a binary pandas DataFrame (features x groups).
+    ``groups`` is a dict ``{name: features}``, whose features are integer
+    indices or feature names, a 1-D array of ``d`` group labels, or a binary
+    pandas DataFrame (features x groups) whose index lists the features.
+    ``aliases`` are other accepted labelings of the features, such as the
+    latent coordinates ``Z0``, ``Z1``, ...
     """
     check.integer(d, "d")
+    labelings = [tuple(feature_names)] if feature_names is not None else []
+    labelings += [tuple(names) for names in aliases]
     if isinstance(groups, dict):
-        result = {}
-        for key, indices in groups.items():
-            idx = np.asarray(indices)
-            if (
-                idx.ndim != 1
-                or not idx.size
-                or idx.dtype.kind not in "iu"
-                or any(isinstance(i, (bool, np.bool_)) for i in indices)
-            ):
-                raise ValueError(
-                    f"groups[{key!r}] must be a nonempty vector of integer indices"
-                )
-            if idx.min() < 0 or idx.max() >= d:
-                raise ValueError(
-                    f"groups[{key!r}] indices must be in [0, {d}), got {idx}"
-                )
-            if len(np.unique(idx)) != len(idx):
-                raise ValueError(f"groups[{key!r}] contains duplicate indices")
-            result[key] = idx
+        result = {
+            key: _member_indices(key, members, d, labelings)
+            for key, members in groups.items()
+        }
     elif isinstance(groups, np.ndarray):
         if groups.shape != (d,):
             raise ValueError(
@@ -78,10 +111,9 @@ def normalize_groups(
             raise ValueError(
                 f"groups must have {d} unique feature rows, got {groups.shape}"
             )
-        if feature_names is not None and tuple(groups.index) != tuple(range(d)):
-            check.check_columns(
-                tuple(groups.index), tuple(feature_names), "groups index"
-            )
+        index = tuple(groups.index)
+        if labelings and index != tuple(range(d)) and index not in labelings:
+            check.check_columns(index, labelings[0], "groups index")
         membership = check.numeric(groups, "groups")
         if not np.isin(membership, [0, 1]).all():
             raise ValueError("groups membership must be binary (0 or 1)")
@@ -100,12 +132,14 @@ def group_contributions(
     groups: Union[dict, np.ndarray, Any],
     threshold_null: bool,
     feature_names=None,
+    aliases=(),
 ) -> Tuple[list, np.ndarray]:
     """Group names and the ``(n, k)`` per-observation contributions of groups.
 
     A group's contribution is the sum of its features' contributions; with
     ``threshold_null``, a feature whose mean contribution is negative
-    contributes zero.
+    contributes zero. ``groups`` and ``aliases`` are as in
+    :func:`normalize_groups`.
     """
     check.boolean(threshold_null, "threshold_null")
     if feature_names is None:
@@ -113,7 +147,7 @@ def group_contributions(
     ueifs = check.matrix(ueifs, "ueifs", min_rows=2)
     names, columns = [], []
     for name, indices in normalize_groups(
-        groups, ueifs.shape[1], feature_names
+        groups, ueifs.shape[1], feature_names, aliases
     ).items():
         ueifs_g = ueifs[:, indices].copy()
         if threshold_null:

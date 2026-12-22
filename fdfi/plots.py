@@ -1109,6 +1109,7 @@ def confidence_interval_plot(
     check.integer(max_display, "max_display")
 
     # -- Alternative hypothesis ------------------------------------------
+    ci_results._require_settings("confidence_interval_plot()", ("alternative", "margin"))
     alternative = ci_results.settings["alternative"]
     if alternative not in ("two-sided", "greater", "less"):
         raise ValueError(

@@ -193,8 +193,31 @@ def test_named_groups(data):
         assert fn(groups=groups).names == list(groups)
         with pytest.raises(ValueError, match="index"):
             fn(groups=groups.iloc[::-1])
+    # Group members by feature name, the same groups as by position.
+    by_name = {"first": ["size", "age"], "second": ["age", "weight"]}
+    by_index = {"first": [0, 1], "second": [1, 2]}
+    for target in ("X", "Z"):
+        expected = r.conf_int(groups=by_index, target=target).get_score()
+        np.testing.assert_array_equal(
+            r.conf_int(groups=by_name, target=target).get_score(), expected)
+        np.testing.assert_array_equal(
+            r.conf_int(groups=groups, target=target).get_score(), expected)
+    # Latent coordinate j is named by feature j, or by Z<j>.
+    latent = groups.set_axis(["Z0", "Z1", "Z2"])
+    np.testing.assert_array_equal(
+        r.conf_int(target="Z", groups=latent).get_score(),
+        r.conf_int(target="Z", groups=groups).get_score())
+    assert r.conf_int(target="Z", groups={"a": ["Z0", "Z2"]}).names == ["a"]
     with pytest.raises(ValueError, match="index"):
-        r.conf_int(target="Z", groups=groups)
+        r.conf_int(target="Z", groups=groups.iloc[::-1])
+    with pytest.raises(ValueError, match=r"not features: \['height'\]"):
+        r.conf_int(groups={"a": ["size", "height"]})
+    with pytest.raises(ValueError, match="not features"):
+        r.conf_int(groups={"a": ["size", 0]})
+    with pytest.raises(ValueError, match="duplicate"):
+        r.conf_int(groups={"a": ["size", "size"]})
+    with pytest.raises(ValueError, match="no feature names"):
+        OTExplainer(predict, X.values)(X.values).conf_int(groups={"a": ["size"]})
 
 
 def test_all_plots_have_labels(data):

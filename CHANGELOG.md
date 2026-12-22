@@ -111,9 +111,20 @@
 - ``CrossFitExplainer(estimator, explainer_class=OTExplainer, cv=5)``: in
   each fold it fits a clone of the estimator and builds the explainer
   (transformation and resampling pool) on the training rows, with its own
-  random stream, and explains the held-out rows. Its results hold both
-  averagings for all rows, and ``conf_int()`` uses the cross-fitted scale
-  ``sqrt(n (K - 1) / K)``. The test sets must partition the rows.
+  random stream (or a seed per fold), and explains the held-out rows. Its
+  results hold both averagings for all rows, and ``conf_int()`` uses the
+  cross-fitted scale ``sqrt(n (K - 1) / K)``. The test sets must partition
+  the rows. A binary classifier is explained through
+  ``predict_proba(X)[:, 1]``. Latent-space results are kept only when the
+  latent coordinates agree across folds (OT, EOT, or Flow with a shared
+  ``flow_model``).
+- Groups in ``conf_int()`` can name their features:
+  ``groups={"vitals": ["LB", "AC"]}``. With ``target="Z"``, a group frame
+  or dictionary may use the feature names (latent coordinate *j* pairs with
+  feature *j*) or ``Z0``, ``Z1``, ...
+- ``OTExplainer``, ``EOTExplainer``, ``FlowExplainer`` and
+  ``CrossFitExplainer`` are available from the top-level package
+  (``from fdfi import OTExplainer``) as well as from ``fdfi.explainers``.
 - ``fdfi.inference`` holds the Wald inference behind ``results.conf_int()``.
   ``ExplanationResults.from_contributions(ueifs, n_folds=K)`` turns
   per-observation contributions computed outside the explainers, for example
@@ -121,6 +132,9 @@
   the same tests.
 
 ### Fixed
+- ``ci.summary()`` and ``confidence_interval_plot(ci)`` on a
+  ``ConfIntResults`` built without the settings of ``conf_int()`` raise a
+  ``ValueError`` naming the missing settings instead of a ``KeyError``.
 - Check evaluation row labels before pairing contributions with feature
   frames.
 - Reject missing or duplicate feature names, invalid Brier probabilities and
@@ -136,7 +150,9 @@
   (invalid escape sequence) when ``fdfi.utils`` is first compiled.
 
 ### Replication
-- The benchmark computes its tests with
+- The benchmark cross-fits DFI-OT, DFI-EOT and FDFI with
+  ``CrossFitExplainer`` (one seed per fold, the auxiliary flow passed as
+  ``flow_model``) and computes the tests of every method with
   ``ExplanationResults.from_contributions(...).conf_int()`` (fixed
   margin 0, one-sided, fixed variance floor of Appendix B) instead of its own
   function, and sets the FDFI resampling pool with ``set_flow()``; the numbers

@@ -117,3 +117,72 @@ def test_from_contributions_matches_cross_fitted_scale():
         results.conf_int(target="Z")
     frame = pd.DataFrame(ueifs, columns=["u", "v"])
     assert ExplanationResults.from_contributions(frame).feature_names == ("u", "v")
+
+
+def test_classifiers_are_explained_through_probabilities(data):
+    X, y = data
+    labels = (y > y.median()).astype(int)
+    cfe = CrossFitExplainer(LogisticRegression(), cv=2, nsamples=3)
+    cfe(X, labels)  # default squared error: the probability, not the label
+    prediction = cfe.fold_explainers_[0].model(X.iloc[:10])
+    assert np.all((prediction > 0) & (prediction < 1))
+    three = np.repeat([0, 1, 2], 30)
+    with pytest.raises(TypeError, match="binary classifier"):
+        CrossFitExplainer(LogisticRegression(), cv=2, nsamples=3)(X, three)
+
+
+def test_latent_fields_only_with_shared_coordinates(data):
+    pytest.importorskip("torch")
+    from fdfi.explainers import FlowExplainer
+
+    X, y = data
+    flow = dict(explainer_class=FlowExplainer, cv=2, nsamples=2, num_steps=2,
+                verbose=False, compute_diagnostics=False)
+    results = CrossFitExplainer(LinearRegression(), **flow)(X, y)
+    assert np.all(np.isfinite(results.get_phi_X("scpi")))
+    with pytest.raises(KeyError):
+        results.get_phi_Z()
+    with pytest.raises(ValueError, match="unrelated latent coordinates"):
+        results.conf_int(target="Z")
+    shared = CrossFitExplainer(
+        LinearRegression(), flow_model=_fold_flow(X), **flow)(X, y)
+    assert shared.get_phi_Z().shape == (3,)
+    ot = CrossFitExplainer(LinearRegression(), cv=2, nsamples=2)(X, y)
+    assert ot.conf_int(target="Z", groups={"ab": ["a", "b"]}).names == ["ab"]
+
+
+def _fold_flow(X):
+    from fdfi.explainers import FlowExplainer
+
+    trainer = FlowExplainer(lambda v: v[:, 0], X.values, num_steps=2, verbose=False,
+                            compute_diagnostics=False)
+    return trainer.flow_model
+
+
+def test_seed_per_fold(data):
+    X, y = data
+    cv = KFold(2, shuffle=True, random_state=3)
+    cfe = CrossFitExplainer(LinearRegression(), cv=cv, random_state=[7, 11], nsamples=3)
+    results = cfe(X.values, y.values)
+    assert [e.random_state for e in cfe.fold_explainers_] == [7, 11]
+    expected = np.empty(X.shape)
+    for (train, test), seed in zip(cv.split(X), (7, 11)):
+        model = LinearRegression().fit(X.values[train], y.values[train])
+        expected[test] = OTExplainer(model.predict, X.values[train], nsamples=3,
+                                     random_state=seed)(X.values[test], y=y.values[test]).get_ueifs_X()
+    np.testing.assert_array_equal(results.get_ueifs_X(), expected)
+    with pytest.raises(TypeError, match="splitter"):
+        CrossFitExplainer(LinearRegression(), cv=2, random_state=[1, 2])
+    with pytest.raises(ValueError, match="2 seeds for 3 folds"):
+        CrossFitExplainer(LinearRegression(), cv=KFold(3), random_state=[1, 2])(X, y)
+    with pytest.raises(ValueError, match="random_state"):
+        CrossFitExplainer(LinearRegression(), cv=KFold(2), random_state=1.5)
+
+
+def test_top_level_explainers():
+    import fdfi
+    from fdfi import explainers
+
+    for name in ("OTExplainer", "EOTExplainer", "FlowExplainer", "CrossFitExplainer"):
+        assert getattr(fdfi, name) is getattr(explainers, name)
+        assert name in fdfi.__all__

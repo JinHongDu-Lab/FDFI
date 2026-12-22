@@ -243,12 +243,16 @@ place of ``sqrt(n)`` in the standard errors:
    print(results.conf_int().summary())                 # also with groups=...
    results.conf_int(averaging="scpi")
 
-Each fold explainer draws from its own stream, spawned from ``random_state``.
+Each fold explainer draws from its own stream, spawned from ``random_state``;
+a list of seeds, one per fold of a splitter, sets them directly.
 The test sets must partition the rows (``KFold``, ``StratifiedKFold`` or
-``GroupKFold`` with ``cv_groups``). For the binary losses the explainers use
-``predict_proba(X)[:, 1]``. With ``FlowExplainer`` a flow is trained in each
-fold unless ``flow_model`` is passed, for example a flow trained on an
-auxiliary sample. This replaces the ``Crossfitting`` wrapper of earlier
+``GroupKFold`` with ``cv_groups``). A binary classifier is explained through
+``predict_proba(X)[:, 1]``, the probability of its second class. With
+``FlowExplainer`` a flow is trained in each fold unless ``flow_model`` is
+passed, for example a flow trained on an auxiliary sample; flows trained on
+each fold define unrelated latent coordinates, so their pooled results hold
+original-space fields only. The benchmark of the replication materials uses
+``CrossFitExplainer`` for DFI-OT, DFI-EOT and FDFI. This replaces the ``Crossfitting`` wrapper of earlier
 versions, which fitted the transformation on all rows. Contributions of
 other importance methods are tested the same way after
 ``ExplanationResults.from_contributions(ueifs, n_folds=K)``.

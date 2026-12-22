@@ -514,3 +514,11 @@ def test_summary_of_hand_built_conf_int_results():
         settings=ci.settings,
     )
     assert "Std Err" in own.summary().as_text()
+    # Without the settings of conf_int(), summary() and the plot explain why.
+    bare = ConfIntResults(dict(ci._data))
+    assert repr(bare).startswith("ConfIntResults")
+    with pytest.raises(ValueError, match="alpha, alternative, multitest_method, margin, margin_method are missing"):
+        bare.summary()
+    from fdfi.plots import confidence_interval_plot
+    with pytest.raises(ValueError, match="alternative, margin are missing"):
+        confidence_interval_plot(bare, show=False)

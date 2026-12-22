@@ -47,7 +47,7 @@ def _resolve_version() -> str:
 __version__ = _resolve_version()
 __author__ = "FDFI Team"
 
-from .explainers import CrossFitExplainer
+from .explainers import CrossFitExplainer, EOTExplainer, FlowExplainer, OTExplainer
 from . import inference
 from .losses import (
     resolve_loss,
@@ -63,6 +63,9 @@ from .losses import (
 
 __all__ = [
     "__version__",
+    "OTExplainer",
+    "EOTExplainer",
+    "FlowExplainer",
     "CrossFitExplainer",
     "inference",
     "ExplanationResults",

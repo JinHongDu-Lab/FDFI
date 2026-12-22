@@ -4,11 +4,12 @@ fitted on the training rows of each fold, and importance is evaluated on the
 held-out rows.
 """
 
-from typing import Any, Optional
+from typing import Any, Optional, Sequence, Union
 
 import numpy as np
 
 from .base import Explainer
+from .flow import FlowExplainer
 from .ot import OTExplainer
 from .. import _validation as check
 from ..losses import brier, log_loss, resolve_loss, zero_one
@@ -33,8 +34,11 @@ class CrossFitExplainer:
     ----------
     estimator : scikit-learn estimator
         Unfitted estimator with ``fit`` and ``predict``; it is cloned and
-        fitted on each training fold. For the binary losses ('brier',
-        'log_loss', 'zero_one'), the explainers use ``predict_proba(X)[:, 1]``.
+        fitted on each training fold. A binary classifier is explained
+        through ``predict_proba(X)[:, 1]``, the probability of its second
+        class; other classifiers are refused. A regressor is explained
+        through ``predict``, and the binary losses ('brier', 'log_loss',
+        'zero_one') need ``predict_proba``.
     explainer_class : type, default=OTExplainer
         :class:`OTExplainer`, :class:`EOTExplainer` or :class:`FlowExplainer`.
         A :class:`FlowExplainer` trains a flow on each training fold unless
@@ -44,11 +48,22 @@ class CrossFitExplainer:
         Number of folds of a shuffled ``KFold``, or a splitter whose test sets
         partition the rows, such as ``KFold``, ``StratifiedKFold`` or
         ``GroupKFold``.
-    random_state : int, default=0
-        Seed of the shuffled ``KFold`` (when ``cv`` is an integer) and of the
-        fold explainers, each of which draws from its own stream.
+    random_state : int or sequence of int, default=0
+        An integer seeds the shuffled ``KFold`` (when ``cv`` is an integer)
+        and the fold explainers, each of which draws from its own stream
+        spawned from it. A sequence gives the seed of each fold's explainer,
+        in the order of the folds of ``cv``, which must then be a splitter.
     **explainer_kwargs
         Arguments of ``explainer_class``, such as ``nsamples`` or ``loss``.
+
+    Notes
+    -----
+    Original-space results are always pooled over the folds. Latent-space
+    results are kept only when the latent coordinates agree across folds: for
+    :class:`OTExplainer` and :class:`EOTExplainer`, whose coordinates follow
+    from the fold covariance, and for :class:`FlowExplainer` with a shared
+    ``flow_model``. Flows trained on each fold define unrelated latent
+    coordinates, so their results hold no latent-space fields.
 
     Attributes
     ----------
@@ -71,7 +86,7 @@ class CrossFitExplainer:
         estimator: Any,
         explainer_class: type = OTExplainer,
         cv: Any = 5,
-        random_state: int = 0,
+        random_state: Union[int, Sequence[int]] = 0,
         **explainer_kwargs: Any,
     ):
         if not all(callable(getattr(estimator, a, None)) for a in ("fit", "predict")):
@@ -85,7 +100,22 @@ class CrossFitExplainer:
             check.integer(cv, "cv", 2)
         elif not callable(getattr(cv, "split", None)):
             raise TypeError("cv must be an integer or a splitter with a split method")
-        check.integer(random_state, "random_state", 0)
+        if isinstance(random_state, (int, np.integer)) and not isinstance(random_state, bool):
+            check.integer(random_state, "random_state", 0)
+        else:
+            if isinstance(cv, int):
+                raise TypeError(
+                    "a sequence random_state gives the seeds of the folds of cv, "
+                    "so cv must be a splitter such as KFold(...)"
+                )
+            if not isinstance(random_state, (list, tuple, np.ndarray)) or not len(random_state):
+                raise ValueError(
+                    "random_state must be a nonnegative integer or a sequence of them, "
+                    f"got {random_state!r}"
+                )
+            for seed in random_state:
+                check.integer(seed, "each seed of random_state", 0)
+            random_state = [int(seed) for seed in random_state]
         for key in ("model", "data", "random_state", "method"):
             if key in explainer_kwargs:
                 raise TypeError(
@@ -101,6 +131,10 @@ class CrossFitExplainer:
         self.random_state = random_state
         self.explainer_kwargs = explainer_kwargs
         self._binary = resolve_loss(explainer_kwargs.get("loss")) in (brier, log_loss, zero_one)
+        # Flows trained on each fold give unrelated latent coordinates.
+        self._shared_latent = not issubclass(explainer_class, FlowExplainer) or (
+            explainer_kwargs.get("flow_model") is not None
+        )
 
     def _splitter(self):
         if not isinstance(self.cv, int):
@@ -110,6 +144,17 @@ class CrossFitExplainer:
         return KFold(n_splits=self.cv, shuffle=True, random_state=self.random_state)
 
     def _predictor(self, fitted):
+        from sklearn.base import is_classifier
+
+        if is_classifier(fitted):
+            classes = getattr(fitted, "classes_", ())
+            if len(classes) != 2 or not callable(getattr(fitted, "predict_proba", None)):
+                raise TypeError(
+                    "CrossFitExplainer explains a classifier through the probability "
+                    "of its second class, so it needs a binary classifier with "
+                    f"predict_proba; got {len(classes)} classes"
+                )
+            return lambda X: fitted.predict_proba(X)[:, 1]
         if not self._binary:
             return fitted.predict
         if not callable(getattr(fitted, "predict_proba", None)):
@@ -132,8 +177,8 @@ class CrossFitExplainer:
         Returns
         -------
         ExplanationResults
-            Both averagings, in X- and Z-space, with ``n_folds`` equal to the
-            number of folds.
+            Both averagings, in X-space and (see Notes) in Z-space, with
+            ``n_folds`` equal to the number of folds.
         """
         from sklearn.base import clone
 
@@ -166,7 +211,18 @@ class CrossFitExplainer:
         kwargs = dict(self.explainer_kwargs)
         if named:
             kwargs.setdefault("model_input", "dataframe")
-        seeds = np.random.SeedSequence(self.random_state).spawn(len(folds))
+        if isinstance(self.random_state, list):
+            if len(self.random_state) != len(folds):
+                raise ValueError(
+                    f"random_state gives {len(self.random_state)} seeds for "
+                    f"{len(folds)} folds"
+                )
+            seeds = self.random_state
+        else:
+            seeds = [
+                int(s.generate_state(1)[0])
+                for s in np.random.SeedSequence(self.random_state).spawn(len(folds))
+            ]
         ueifs = {a: [np.empty(values.shape), np.empty(values.shape)] for a in AVERAGINGS}
         explainers, names = [], None
         for (train, test), seed in zip(folds, seeds):
@@ -174,7 +230,7 @@ class CrossFitExplainer:
             explainer = self.explainer_class(
                 self._predictor(fitted),
                 rows(train),
-                random_state=int(seed.generate_state(1)[0]),
+                random_state=seed,
                 **kwargs,
             )
             fold = explainer(rows(test), y=response[test])
@@ -186,6 +242,9 @@ class CrossFitExplainer:
         self.fold_explainers_ = explainers
         self.folds_ = folds
         K = len(folds)
+        if not self._shared_latent:
+            for u in ueifs.values():
+                u[1] = None
         return ExplanationResults(
             contribution_fields({a: tuple(u) for a, u in ueifs.items()}, n_folds=K),
             explainer_name=f"{self.explainer_class.__name__}, {K}-fold cross-fitted",
