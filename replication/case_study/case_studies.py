@@ -456,12 +456,9 @@ dcor_status = 'PASS' if dcor_val < 0.10 else 'WARN - consider refitting flow'
 print(f'\n  MMD  threshold < 0.05  ->  {mmd_status}')
 print(f'  dCor threshold < 0.10  ->  {dcor_status}')
 
-# Latent coordinates are labelled by the feature each one is paired with.
-fig, axes = diagnostics_plot(
-    explainer.diagnostics,
-    feature_names=feature_names,
-    show=False,
-)
+# Latent coordinates are not paired one to one with features, so the
+# heatmap labels them Z0, Z1, ...
+fig, axes = diagnostics_plot(explainer.diagnostics, show=False)
 fig.savefig(FIG_DIR / "fig4_ctg_diagnostics.pdf", bbox_inches="tight")
 plt.close(fig)
 
