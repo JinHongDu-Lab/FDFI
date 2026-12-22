@@ -234,3 +234,33 @@ def test_inference_is_reachable_from_package():
     import fdfi
 
     assert fdfi.inference.conf_int is conf_int
+
+
+@pytest.mark.parametrize("kw", [dict(), dict(groups={"ab": [0, 1], "rest": [2, 3, 4, 5, 6, 7]})])
+def test_relative_margin_matches_crossfitting_with_negative_means(kw):
+    rng = np.random.default_rng(11)
+    X = rng.normal(size=(120, 8))
+    y = _model(X) + rng.normal(size=120)
+    cf = Crossfitting(_model, X, explainer_class=OTExplainer, cv=2, y=y,
+                      nsamples=5, random_state=0)
+    results = cf()
+    ueifs = results.get_ueifs_X()
+    assert (ueifs.mean(axis=0) < 0).any()  # some features are zeroed
+    expected = results.conf_int(**kw)
+    groups = kw.get("groups", np.arange(X.shape[1]))
+    got = conf_int(ueifs, n_folds=2, groups=groups)
+    assert got.settings["margin"] == pytest.approx(expected.settings["margin"])
+    for field in ("score", "se", "zscore", "pvalue", "reject_null"):
+        np.testing.assert_allclose(getattr(got, f"get_{field}")(),
+                                   getattr(expected, f"get_{field}")(), rtol=1e-12)
+
+
+def test_relative_margin_without_contributions_explains_itself():
+    from fdfi.results import ExplanationResults
+
+    est = {"phi_X": np.array([1.0, 0.1, 0.0]), "se_X": np.full(3, 0.1),
+           "phi_Z": np.array([1.0, 0.1, 0.0]), "se_Z": np.full(3, 0.1)}
+    results = ExplanationResults(est, n=50)
+    with pytest.raises(ValueError, match="margin_method='fixed'"):
+        results.conf_int()
+    assert results.conf_int(margin_method="fixed").settings["margin"] == 0.0

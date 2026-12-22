@@ -427,14 +427,17 @@ class ExplanationResults(_ResultBase):
             # outcomes of each observation.
             try:
                 ueifs = self._ueifs(f"ueifs_{target}")
-            except ValueError as exc:
+            except (ValueError, KeyError) as exc:
+                reason = (
+                    str(exc) if isinstance(exc, ValueError)
+                    else "These results hold no pseudo outcomes of each observation."
+                )
                 if groups is None:
-                    raise ValueError(
-                        f"{exc} The default margin_method='relative' needs them "
-                        "as well; pass a prespecified margin with "
-                        "margin_method='fixed'."
-                    ) from exc
-                raise
+                    reason += (
+                        " The default margin_method='relative' needs them; pass "
+                        "a prespecified margin with margin_method='fixed'."
+                    )
+                raise ValueError(reason) from exc
             root_n = np.sqrt(ueifs.shape[0])
             if self.n_folds > 1:
                 root_n *= np.sqrt((self.n_folds - 1) / self.n_folds)
@@ -448,9 +451,15 @@ class ExplanationResults(_ResultBase):
             phi_hat = units.mean(axis=0)
             se_raw = units.std(axis=0, ddof=1) / root_n
         else:
-            names, units = None, ueifs if margin_method == "relative" else None
+            names, units = None, None
             phi_hat = self._data[f"phi_{target}"]
             se_raw = self._data[f"se_{target}"]
+            if margin_method == "relative":
+                # Crossfitting stores 0 for a feature whose mean contribution
+                # is negative; zero its column too, so the contrast matches the
+                # stored estimate (as conf_int(ueifs, groups=np.arange(d)) does).
+                units = np.array(ueifs, dtype=float)
+                units[:, (np.asarray(phi_hat) == 0) & (units.mean(axis=0) < 0)] = 0
         if margin_method == "relative":
             relative = relative_margin(ueifs, units, margin_fraction, root_n)
 
