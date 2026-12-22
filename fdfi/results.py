@@ -822,13 +822,16 @@ class ConfIntResults(_ResultBase):
             return text
 
 
+_LATEX_SPECIAL = {
+    "\\": r"\textbackslash{}", "&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#",
+    "_": r"\_", "{": r"\{", "}": r"\}", "~": r"\textasciitilde{}",
+    "^": r"\textasciicircum{}",
+}
+
+
 def _latex_escape(text: str) -> str:
-    for char, repl in (("\\", r"\textbackslash{}"), ("&", r"\&"), ("%", r"\%"),
-                       ("$", r"\$"), ("#", r"\#"), ("_", r"\_"), ("{", r"\{"),
-                       ("}", r"\}"), ("~", r"\textasciitilde{}"),
-                       ("^", r"\textasciicircum{}")):
-        text = text.replace(char, repl)
-    return text
+    # One pass, so that the braces of an inserted command are not escaped.
+    return "".join(_LATEX_SPECIAL.get(char, char) for char in text)
 
 
 def _html_escape(text: str) -> str:

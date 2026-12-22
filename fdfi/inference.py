@@ -86,14 +86,19 @@ def _feature_order(index, d: int, labelings: list, what: str):
     """Positions of the rows of a pandas object indexed by features.
 
     A default index ``0..d-1`` is positional. A named index is aligned by
-    name with one of ``labelings``, in any order. Without feature names, the
-    rows are positional.
+    name with one of ``labelings``, in any order. Without feature names, only
+    the default index is accepted.
     """
     labels = tuple(index)
     if len(labels) != d or not index.is_unique:
         raise ValueError(f"{what} must have {d} unique feature rows, got {len(labels)}")
-    if labels == tuple(range(d)) or not labelings:
+    if labels == tuple(range(d)):
         return np.arange(d)
+    if not labelings:
+        raise ValueError(
+            f"{what} has a named index, but these results have no feature "
+            f"names; give it the default index 0..{d - 1} (positions)"
+        )
     for names in labelings:
         if set(labels) == set(names):
             position = {name: i for i, name in enumerate(names)}

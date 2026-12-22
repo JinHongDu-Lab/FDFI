@@ -397,7 +397,7 @@ class _Forest(RandomForestRegressor):
     """
 
     def fit(self, X, y, sample_weight=None):
-        self.set_params(n_jobs=-1)
+        # Fit with the configured n_jobs, then predict serially.
         super().fit(X, y, sample_weight=sample_weight)
         self.set_params(n_jobs=1)
         return self
@@ -410,7 +410,7 @@ def _make_predictor(seed: int, n_estimators: int) -> RandomForestRegressor:
         max_depth=None,
         min_samples_leaf=5,
         random_state=seed,
-        n_jobs=1,
+        n_jobs=-1,
     )
 
 
@@ -591,7 +591,6 @@ def _fit_reference_flow(
 
 def _crossfit_transformed(
     family: str,
-    resampling_version: str,
     X: np.ndarray,
     y: np.ndarray,
     seed: int,
@@ -606,7 +605,8 @@ def _crossfit_transformed(
     random forest (the same trees as the baselines' predictor of that fold),
     the transformation and the resampling pool on the training half, and
     explains the held-out half; the fold explainers use the seeds
-    ``seed + fold``.
+    ``seed + fold``. Returns the inference of each averaging, keyed by
+    ``"cpi"`` and ``"scpi"``, both from the same draws.
     """
     common = {
         "nsamples": nsamples,
@@ -645,8 +645,11 @@ def _crossfit_transformed(
         **common,
     )
     results = explainer(X, y)
-    # Both averagings come from the same draws; keep the one of this run.
-    return _benchmark_inference(np.asarray(results.get_ueifs_X(averaging=resampling_version)), y)
+    # Both averagings come from the same draws.
+    return {
+        version: _benchmark_inference(np.asarray(results.get_ueifs_X(averaging=version)), y)
+        for version in RESAMPLING_VERSIONS
+    }
 
 
 def _scenarios(cfg: dict[str, object]) -> list[dict[str, object]]:
@@ -1407,27 +1410,36 @@ def run_experiment(mode: str, results_dir: Path, tables_dir: Path, metadata_dir:
                 flow_runtime = time.perf_counter() - flow_started
 
             for family in FDFI_FAMILIES:
+                # One cross-fitted call gives both averagings from the same
+                # draws; it fits the fold forests itself, so its time includes
+                # them (predictor_runtime is not added).
+                started = time.perf_counter()
+                try:
+                    if family == "FDFI" and flow_error is not None:
+                        raise RuntimeError(
+                            "auxiliary flow training failed"
+                        ) from flow_error
+                    inferences = _crossfit_transformed(
+                        family,
+                        X,
+                        y,
+                        seed,
+                        int(cfg["nsamples"]),
+                        int(cfg["predictor"]["n_estimators"]),
+                        int(cfg["n_folds"]),
+                        flow_model=flow_model,
+                    )
+                    family_error = None
+                except Exception as exc:
+                    inferences, family_error = {}, exc
+                runtime = time.perf_counter() - started
+                if family == "FDFI":
+                    runtime += flow_runtime
                 for version in RESAMPLING_VERSIONS:
-                    started = time.perf_counter()
                     try:
-                        if family == "FDFI" and flow_error is not None:
-                            raise RuntimeError(
-                                "auxiliary flow training failed"
-                            ) from flow_error
-                        inference = _crossfit_transformed(
-                            family,
-                            version,
-                            X,
-                            y,
-                            seed,
-                            int(cfg["nsamples"]),
-                            int(cfg["predictor"]["n_estimators"]),
-                            int(cfg["n_folds"]),
-                            flow_model=flow_model,
-                        )
-                        runtime = predictor_runtime + time.perf_counter() - started
-                        if family == "FDFI":
-                            runtime += flow_runtime
+                        if family_error is not None:
+                            raise family_error
+                        inference = inferences[version]
                         scenario_rows.extend(_feature_rows(
                             family, version,
                             np.asarray(inference["score"]),
@@ -1441,7 +1453,7 @@ def run_experiment(mode: str, results_dir: Path, tables_dir: Path, metadata_dir:
                     except Exception as exc:
                         scenario_rows.append(_failure_row(
                             scenario, repetition, seed, family, version, test_r2,
-                            time.perf_counter() - started, exc,
+                            runtime, exc,
                         ))
             computed = pd.DataFrame(
                 scenario_rows, columns=BENCHMARK_RESULT_COLUMNS

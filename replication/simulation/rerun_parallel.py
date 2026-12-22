@@ -40,7 +40,6 @@ def _benchmark_shard(shard, seeds, threads, baselines):
     sys.path.insert(0, str(HERE))
     import torch
     import simulation
-    from sklearn.ensemble import RandomForestRegressor
 
     torch.set_num_threads(threads)
     if baselines:
@@ -50,7 +49,8 @@ def _benchmark_shard(shard, seeds, threads, baselines):
     simulation.run_runtime_experiment = lambda *a, **k: []
 
     def make_predictor(seed, n_estimators):
-        return RandomForestRegressor(
+        # Fitted with the shard's threads; predicts serially (simulation._Forest).
+        return simulation._Forest(
             n_estimators=n_estimators, max_depth=None, min_samples_leaf=5,
             random_state=seed, n_jobs=threads,
         )

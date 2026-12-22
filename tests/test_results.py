@@ -303,6 +303,8 @@ class TestSummaryOutput:
         latex = s.as_latex()
         assert latex.startswith("\\begin{table}") and "\\toprule" in latex
         assert "a\\_b" in latex and "$\\infty$" in latex
+        from fdfi.results import _latex_escape
+        assert _latex_escape("a\\b{c}~") == r"a\textbackslash{}b\{c\}\textasciitilde{}"
         html = s.as_html()
         assert "<table>" in html and s._repr_html_() == html
 

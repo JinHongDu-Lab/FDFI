@@ -129,6 +129,13 @@ def test_classifiers_are_explained_through_probabilities(data):
     three = np.repeat([0, 1, 2], 30)
     with pytest.raises(TypeError, match="binary classifier"):
         CrossFitExplainer(LogisticRegression(), cv=2, nsamples=3)(X, three)
+    # The loss compares the probability of the second class with its
+    # indicator, whatever the label coding.
+    expected = cfe(X, labels).get_phi_X()
+    for coded in (labels + 1, 2 * labels - 1):
+        np.testing.assert_allclose(cfe(X, coded).get_phi_X(), expected)
+    log_loss = CrossFitExplainer(LogisticRegression(), cv=2, nsamples=3, loss="log_loss")
+    np.testing.assert_allclose(log_loss(X, labels + 1).get_phi_X(), log_loss(X, labels).get_phi_X())
 
 
 def test_latent_fields_only_with_shared_coordinates(data):

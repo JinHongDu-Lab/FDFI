@@ -214,6 +214,15 @@ def test_named_groups(data):
         r.conf_int(target="Z", groups=by_name)
     with pytest.raises(ValueError, match="index must list the units"):
         r.conf_int(target="Z", groups=groups)
+    # Results without feature names take only the default (positional) index.
+    unnamed = OTExplainer(predict, X.values)(X.values, y.values)
+    with pytest.raises(ValueError, match="no feature names; give it the default index"):
+        unnamed.conf_int(groups=pd.Series(["g2", "g1", "g1"], index=["weight", "size", "age"]))
+    with pytest.raises(ValueError, match="no feature names"):
+        unnamed.conf_int(groups=groups)
+    np.testing.assert_array_equal(
+        unnamed.conf_int(groups=groups.reset_index(drop=True)).get_score(),
+        unnamed.conf_int(groups=by_index).get_score())
     # Names of the latent coordinates supplied with the explainer.
     rl = OTExplainer(predict, X, latent_names=["u", "v", "w"])(X, y)
     assert rl.conf_int(target="Z").names == ["u", "v", "w"]

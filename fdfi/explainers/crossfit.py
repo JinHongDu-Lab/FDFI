@@ -36,7 +36,9 @@ class CrossFitExplainer:
         Unfitted estimator with ``fit`` and ``predict``; it is cloned and
         fitted on each training fold. A binary classifier is explained
         through ``predict_proba(X)[:, 1]``, the probability of its second
-        class; other classifiers are refused. A regressor is explained
+        class, and the loss compares it with the indicator of that class,
+        so any numeric coding of the two labels works; other classifiers
+        are refused. A regressor is explained
         through ``predict``, and the binary losses ('brier', 'log_loss',
         'zero_one') need ``predict_proba``.
     explainer_class : type, default=OTExplainer
@@ -180,13 +182,16 @@ class CrossFitExplainer:
             Both averagings, in X-space and (see Notes) in Z-space, with
             ``n_folds`` equal to the number of folds.
         """
-        from sklearn.base import clone
+        from sklearn.base import clone, is_classifier
 
         named = hasattr(X, "columns")
         check.columns(X)
         values = check.matrix(X, "X", min_rows=2)
         n = values.shape[0]
-        response = check.response(y, X, n, self._binary)
+        classifier = is_classifier(self.estimator)
+        # A classifier is fitted on its own labels; the loss then compares the
+        # probability of the second class with the indicator of that class.
+        response = check.response(y, X, n, self._binary and not classifier)
         if response is None:
             raise ValueError("y is required: it is used to fit the estimator")
         if cv_groups is not None and np.shape(cv_groups) != (n,):
@@ -233,7 +238,10 @@ class CrossFitExplainer:
                 random_state=seed,
                 **kwargs,
             )
-            fold = explainer(rows(test), y=response[test])
+            y_test = response[test]
+            if classifier:
+                y_test = (y_test == fitted.classes_[1]).astype(float)
+            fold = explainer(rows(test), y=y_test)
             names = fold.feature_names
             for averaging in AVERAGINGS:
                 ueifs[averaging][0][test] = fold.get_ueifs_X(averaging=averaging)

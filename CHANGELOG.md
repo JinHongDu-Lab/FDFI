@@ -115,7 +115,8 @@
   results hold both averagings for all rows, and ``conf_int()`` uses the
   cross-fitted scale ``sqrt(n (K - 1) / K)``. The test sets must partition
   the rows. A binary classifier is explained through
-  ``predict_proba(X)[:, 1]``. Latent-space results are kept only when the
+  ``predict_proba(X)[:, 1]``, compared by the loss with the indicator of
+  its second class (any numeric label coding). Latent-space results are kept only when the
   latent coordinates agree across folds (OT, EOT, or Flow with a shared
   ``flow_model``).
 - Groups in ``conf_int()`` can name their features:
@@ -157,15 +158,19 @@
   tensor that requires grad; the values are unchanged.
 - The ``TwoComponentMixture`` docstring no longer raises a ``SyntaxWarning``
   (invalid escape sequence) when ``fdfi.utils`` is first compiled.
+- ``as_latex()`` escapes a backslash in a label as ``\textbackslash{}``
+  (its braces were escaped as well).
 
 ### Replication
 - The benchmark cross-fits DFI-OT, DFI-EOT and FDFI with
   ``CrossFitExplainer`` (one seed per fold, the auxiliary flow passed as
-  ``flow_model``) and computes the tests of every method with
+  ``flow_model``; one call gives both averagings, and its recorded time
+  includes the fold forests) and computes the tests of every method with
   ``ExplanationResults.from_contributions(...).conf_int()`` (fixed
   margin 0, one-sided, fixed variance floor of Appendix B) instead of its own
   function, and sets the FDFI resampling pool with ``set_flow()``; the numbers
-  are unchanged.
+  are unchanged. The forests are fitted in parallel (with the shard's
+  threads in ``rerun_parallel.py``) and predict serially.
 - ``case_studies.py`` no longer suppresses warnings. Case study 2 keeps
   the CTG data in a pandas data frame, so feature names reach the results,
   tables and plots without being passed again, and its clinical groups are
