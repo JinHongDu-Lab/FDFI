@@ -258,33 +258,42 @@ class TestEOTExplainer:
         assert ci.get_score() is not None
 
     def test_margin_method_auto_rule(self):
-        """auto: m = 0 below 10 units, gap below 30, mixture otherwise."""
+        """auto: gap below 30 units, mixture otherwise."""
         X_train, _ = generate_exp3_data(n=90, seed=30)
         X_test, _ = generate_exp3_data(n=40, seed=31)
         explainer = EOTExplainer(exp3_model, X_train, nsamples=5, random_state=0)
         results = explainer(X_test)
 
-        ci = results.conf_int(alpha=0.05, target="X", alternative="greater")
+        ci = results.conf_int(target="X", alternative="greater", margin_method="auto")
         # exp3 has d=50 features, so auto should pick mixture
         assert ci.settings["margin_method"] == "mixture"
+        assert ci.settings["var_floor_method"] == "mixture"
 
-        # Now test with a small-d model
         rng = np.random.default_rng(30)
-        d_small = 8
-        X_s = rng.standard_normal((60, d_small))
-        X_st = rng.standard_normal((30, d_small))
         model_s = lambda x: 3.0 * x[:, 0] + 2.0 * x[:, 1]
-        exp_s = EOTExplainer(model_s, X_s, nsamples=5, random_state=0)
-        ci_s = exp_s(X_st).conf_int(alpha=0.05, target="X", alternative="greater")
-        assert ci_s.settings["margin_method"] == "fixed"
-        assert ci_s.settings["margin"] == 0.0
-        assert "automatic rule with fewer than 10 units" in repr(ci_s)
+        for d in (4, 8, 15):
+            X_s = rng.standard_normal((60, d))
+            exp_s = EOTExplainer(model_s, X_s, nsamples=5, random_state=0)
+            ci_s = exp_s(rng.standard_normal((30, d))).conf_int(
+                alternative="greater", margin_method="auto"
+            )
+            assert ci_s.settings["margin_method"] == "gap"
+            assert ci_s.settings["margin"] >= 0
 
-        X_m = rng.standard_normal((60, 15))
-        exp_m = EOTExplainer(model_s, X_m, nsamples=5, random_state=0)
-        ci_m = exp_m(rng.standard_normal((30, 15))).conf_int(alpha=0.05, target="X", alternative="greater")
-        assert ci_m.settings["margin_method"] == "gap"
-        assert ci_m.settings["margin"] >= 0
+    def test_default_margin_is_relative(self):
+        """The default tests phi_u <= 1% of the total importance, without floor."""
+        rng = np.random.default_rng(30)
+        model_s = lambda x: 3.0 * x[:, 0] + 2.0 * x[:, 1]
+        exp_s = EOTExplainer(model_s, rng.standard_normal((60, 8)), nsamples=5,
+                             random_state=0)
+        results = exp_s(rng.standard_normal((40, 8)))
+        ci = results.conf_int(alternative="greater")
+        phi = results.get_phi_X()
+        assert ci.settings["margin_method"] == "relative"
+        assert ci.settings["margin_fraction"] == 0.01
+        assert ci.settings["var_floor_method"] == "none"
+        assert ci.settings["margin"] == pytest.approx(0.01 * phi[phi >= 0].sum())
+        assert "1% of the total importance" in repr(ci)
 
     def test_margin_method_fixed(self):
         """fixed margin should use the provided value."""

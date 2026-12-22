@@ -368,7 +368,7 @@ All explainers support post-hoc confidence intervals:
    ci = results.conf_int(
        alpha=0.05,
        alternative="two-sided",     # or "greater", "less"
-       margin=0.0,                  # Practical significance threshold
+       margin_fraction=0.01,        # H0: phi <= 1% of the total importance
    )
 
    print("Significant features:", np.where(ci.get_reject_null())[0])

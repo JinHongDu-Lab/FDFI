@@ -89,30 +89,37 @@ Use the ``conf_int()`` method after computing importance:
 What is the variance floor?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The **variance floor** is a minimum standard error applied to prevent
-confidence intervals from being too narrow for features with very small
-variance. This improves coverage and statistical stability.  A
-:class:`~fdfi.utils.TwoComponentMixture` is fitted to the raw standard errors;
-the upper quantile of the *smaller* (noise) component is used as the floor.
+The **variance floor** is added to the squared standard errors so that tests
+against a margin at or near zero do not overstate the significance of
+features with near-zero importance, whose raw standard errors can be
+spuriously small. With ``var_floor_method='mixture'``, a
+:class:`~fdfi.utils.TwoComponentMixture` is fitted to the raw standard errors
+and the upper quantile of the *smaller* (noise) component is the floor. The
+default relative margin keeps the null away from zero and uses no floor.
 
 .. code-block:: python
 
    ci = results.conf_int(
-       variance_floor_q=0.90,       # quantile of the noise component (default)
+       margin_method="fixed", margin=0.0,
+       var_floor_method="mixture",
+       var_floor_quantile=0.90,     # quantile of the noise component
    )
 
 What is the practical margin?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The **margin** is a threshold for practical significance. Instead of testing
-:math:`H_0: \phi_j = 0`, you can test :math:`H_0: \phi_j \leq \delta` where
-:math:`\delta` is a meaningful effect size.
+:math:`H_0: \phi_j = 0`, ``conf_int()`` tests :math:`H_0: \phi_j \leq m`. By
+default :math:`m` is 1% of the total importance (``margin_method='relative'``,
+``margin_fraction=0.01``); a margin on the scale of the importance can be
+fixed instead.
 
 .. code-block:: python
 
+   ci = results.conf_int(margin_fraction=0.05, alternative="greater")  # 5% of the total
    ci = results.conf_int(
        margin=0.01,  # Only significant if importance > 0.01
-       margin_method="fixed",  # otherwise the margin is chosen from the data
+       margin_method="fixed",  # otherwise margin is ignored
        alternative="greater",
    )
 

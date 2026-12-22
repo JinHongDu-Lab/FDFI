@@ -62,12 +62,51 @@ def test_ctg_clinical_groups_under_gap_and_auto_rules():
     assert gap.get_zscore()[1] == 0 and gap.get_pvalue()[1] == 0.5
     assert gap.get_ci_lower()[1] < gap.settings["margin"]
 
-    # Fewer than 10 units: the automatic rule tests H0: phi <= 0.
+    # With fewer than 30 units the automatic rule is the gap rule.
     auto = wald_inference(CTG_PHI, CTG_SE, 2126, **common)
-    assert auto.settings["margin"] == 0 and auto.settings["margin_method"] == "fixed"
-    assert "(m)" not in auto.summary().as_text()
-    assert auto.get_reject_null().all()
-    assert np.all(auto.get_pvalue() < 1e-6)
+    assert auto.settings["margin_method"] == "gap"
+    np.testing.assert_array_equal(auto.get_pvalue(), gap.get_pvalue())
+
+
+def test_relative_margin_is_a_contrast_of_contributions():
+    """H0: phi_u <= c * total is the Wald test of psi_u - c * psi_total."""
+    rng = np.random.default_rng(4)
+    n, c = 400, 0.05
+    ueifs = rng.normal([2.0, 1.0, 0.06, 0.0, -0.02], 0.5, size=(n, 5))
+    ci = conf_int(ueifs, alternative="greater", margin_fraction=c)
+    total = ueifs[:, ueifs.mean(axis=0) >= 0].sum(axis=1)
+    contrast = ueifs - c * total[:, None]
+    se = contrast.std(axis=0, ddof=1) / np.sqrt(n)
+    assert ci.settings["margin"] == pytest.approx(c * total.mean())
+    np.testing.assert_allclose(ci.get_se(), se)
+    np.testing.assert_allclose(ci.get_zscore(), contrast.mean(axis=0) / se)
+    np.testing.assert_allclose(ci.get_score(), ueifs.mean(axis=0))
+    # The decision and the interval agree, and both use the same SE.
+    np.testing.assert_array_equal(ci.get_reject_null(),
+                                  ci.get_ci_lower() > ci.settings["margin"])
+    assert ci.significant() == [0, 1]
+    # A unit with no contributions still has a standard error, from c * total.
+    zero = conf_int(np.column_stack([ueifs, np.zeros(n)]), alternative="greater")
+    assert zero.get_se()[-1] > 0 and not zero.get_reject_null()[-1]
+    text = ci.summary().as_text()
+    assert f"m = {c * total.mean():.4f} (5% of the total importance, {total.mean():.4f})" in text
+    assert "Std Err and bounds include the sampling error of m." in text
+
+    # Groups sum their features' contributions; the total stays over features.
+    groups = {"ab": [0, 1], "rest": [2, 3, 4]}
+    g = conf_int(ueifs, groups=groups, alternative="greater", margin_fraction=c)
+    assert g.settings["margin"] == pytest.approx(ci.settings["margin"])
+    th = ueifs.copy()
+    th[:, th.mean(axis=0) < 0] = 0
+    units = np.column_stack([th[:, :2].sum(axis=1), th[:, 2:].sum(axis=1)])
+    np.testing.assert_allclose(
+        g.get_se(), (units - c * total[:, None]).std(axis=0, ddof=1) / np.sqrt(n)
+    )
+
+    with pytest.raises(ValueError, match="margin_fraction"):
+        conf_int(ueifs, margin_fraction=1.5)
+    with pytest.raises(ValueError, match="per-observation"):
+        wald_inference(CTG_PHI, CTG_SE, 2126, margin_method="relative")
 
 
 def test_summary_states_null_and_marks_margin_unit(ot_data):
@@ -83,8 +122,9 @@ def test_summary_states_null_and_marks_margin_unit(ot_data):
     assert f"{marked} (m)" in text
     assert "(m) The estimate of this unit is m, so its z is 0." in text
 
-    text = results.conf_int().summary().as_text()
-    assert "H0: phi <= m, m = 0 (fixed at 0 by the automatic rule" in text
+    ci = results.conf_int()
+    text = ci.summary().as_text()
+    assert f"H0: phi <= m, m = {ci.settings['margin']:.4f} (1% of the total importance" in text
     assert "(m)" not in text
     text = results.conf_int(multitest_method="bonferroni").summary().as_text()
     assert "A unit is significant when its adjusted p-value is below 0.05." in text
@@ -183,7 +223,7 @@ def test_margin_ignored_without_fixed_method_warns():
     ueifs = rng.normal(0.1, 1.0, size=(200, 4))
     with pytest.warns(UserWarning, match="margin_method='fixed'"):
         ci = conf_int(ueifs, margin=0.5, alternative="greater")
-    assert ci.settings["margin"] == 0.0  # 'auto' with 4 units
+    assert ci.settings["margin_method"] == "relative" and ci.settings["margin"] != 0.5
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         fixed = conf_int(ueifs, margin=0.5, margin_method="fixed", alternative="greater")

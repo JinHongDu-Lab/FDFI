@@ -17,15 +17,13 @@ from .results import ConfIntResults
 from . import _validation as check
 from .utils import TwoComponentMixture
 
-# With fewer units, ``margin_method='auto'`` fixes the margin at 0: a margin
-# chosen from a handful of estimates is one of them and carries no information.
-MARGIN_AUTO_MIN_UNITS = 10
-# From this many units, ``'auto'`` uses the mixture rule; below, the gap rule.
+# From this many units, ``margin_method='auto'`` uses the mixture rule; below,
+# the gap rule.
 MARGIN_MIXTURE_MIN_UNITS = 30
 
 _ALTERNATIVES = ("two-sided", "greater", "less")
-_MARGIN_METHODS = ("auto", "mixture", "gap", "fixed")
-_VAR_FLOOR_METHODS = ("mixture", "fixed")
+_MARGIN_METHODS = ("relative", "auto", "mixture", "gap", "fixed")
+_VAR_FLOOR_METHODS = ("auto", "none", "mixture", "fixed")
 
 
 def normalize_groups(
@@ -96,6 +94,36 @@ def normalize_groups(
     return result
 
 
+def group_contributions(
+    ueifs: np.ndarray,
+    groups: Union[dict, np.ndarray, Any],
+    threshold_null: bool,
+    feature_names=None,
+) -> Tuple[list, np.ndarray]:
+    """Group names and the ``(n, k)`` per-observation contributions of groups.
+
+    A group's contribution is the sum of its features' contributions; with
+    ``threshold_null``, a feature whose mean contribution is negative
+    contributes zero.
+    """
+    check.boolean(threshold_null, "threshold_null")
+    if feature_names is None:
+        feature_names = check.columns(ueifs, "ueifs")
+    ueifs = check.matrix(ueifs, "ueifs", min_rows=2)
+    names, columns = [], []
+    for name, indices in normalize_groups(
+        groups, ueifs.shape[1], feature_names
+    ).items():
+        ueifs_g = ueifs[:, indices].copy()
+        if threshold_null:
+            ueifs_g[:, ueifs_g.mean(axis=0) < 0] = 0
+        names.append(name)
+        columns.append(ueifs_g.sum(axis=1))
+    # Column-major, so that each group's column is contiguous and its mean and
+    # standard deviation are summed in the same order as for a single vector.
+    return names, np.asfortranarray(np.column_stack(columns))
+
+
 def group_scores(
     ueifs: np.ndarray,
     groups: Union[dict, np.ndarray, Any],
@@ -105,28 +133,53 @@ def group_scores(
 ) -> Tuple[list, np.ndarray, np.ndarray]:
     """Group names, estimates and raw standard errors from contributions.
 
-    A group's contribution is the sum of its features' contributions; with
-    ``threshold_null``, a feature whose mean contribution is negative
-    contributes zero. The standard error is the sample standard deviation
-    divided by ``root_n``.
+    The contributions of groups are those of :func:`group_contributions`. The
+    standard error is the sample standard deviation divided by ``root_n``.
     """
-    check.boolean(threshold_null, "threshold_null")
     check.real(root_n, "root_n", positive=True)
-    if feature_names is None:
-        feature_names = check.columns(ueifs, "ueifs")
+    names, summed = group_contributions(ueifs, groups, threshold_null, feature_names)
+    return names, summed.mean(axis=0), summed.std(axis=0, ddof=1) / root_n
+
+
+def relative_margin(
+    ueifs: np.ndarray,
+    unit_contributions: np.ndarray,
+    margin_fraction: float,
+    root_n: float,
+) -> Tuple[float, np.ndarray]:
+    """Margin ``m = c * total`` and standard errors of ``phi_u - m``.
+
+    The total importance is the sum of the estimates of all features, with
+    negative estimates set to zero; its contribution is the sum of the
+    contributions of those features. The standard error of each unit's
+    ``phi_u - m`` comes from the per-observation contrast ``psi_u - c *
+    psi_total``, so it includes the sampling error of ``m``.
+
+    Parameters
+    ----------
+    ueifs : numpy.ndarray of shape (n, d)
+        Per-observation contributions of all features.
+    unit_contributions : numpy.ndarray of shape (n, k)
+        Per-observation contributions of the tested units (features or
+        groups).
+    margin_fraction : float
+        The fraction ``c``, strictly between 0 and 1.
+    root_n : float
+        Divisor of the sample standard deviation, ``sqrt(n)`` or its
+        cross-fitted version.
+    """
+    check.probability(margin_fraction, "margin_fraction")
+    check.real(root_n, "root_n", positive=True)
     ueifs = check.matrix(ueifs, "ueifs", min_rows=2)
-    names, phi_hat, se_raw = [], [], []
-    for name, indices in normalize_groups(
-        groups, ueifs.shape[1], feature_names
-    ).items():
-        ueifs_g = ueifs[:, indices].copy()
-        if threshold_null:
-            ueifs_g[:, ueifs_g.mean(axis=0) < 0] = 0
-        summed = ueifs_g.sum(axis=1)
-        names.append(name)
-        phi_hat.append(summed.mean())
-        se_raw.append(summed.std(ddof=1) / root_n)
-    return names, np.array(phi_hat), np.array(se_raw)
+    units = check.matrix(unit_contributions, "unit_contributions", min_rows=2)
+    if len(units) != len(ueifs):
+        raise ValueError("ueifs and unit_contributions must have the same rows")
+    total = ueifs[:, ueifs.mean(axis=0) >= 0].sum(axis=1)
+    contrast = units - margin_fraction * total[:, None]
+    return (
+        float(margin_fraction * total.mean()),
+        contrast.std(axis=0, ddof=1) / root_n,
+    )
 
 
 def _stabilized_se(
@@ -137,6 +190,8 @@ def _stabilized_se(
     var_floor_quantile: float,
 ) -> np.ndarray:
     """Combine the raw standard errors with the variance floor."""
+    if var_floor_method == "none":
+        return se_raw
     if var_floor_method == "mixture":
         floor = TwoComponentMixture().fit(se_raw[np.isfinite(se_raw)]).quantile(
             var_floor_quantile, "smaller"
@@ -189,34 +244,20 @@ def _select_margin(
     margin_method: str,
     margin_quantile: float,
     verbose: bool,
-) -> Tuple[float, str, bool]:
-    """Return ``(margin, method used, whether 'auto' chose it)``."""
-    if margin != 0 and margin_method != "fixed":
-        warnings.warn(
-            f"margin={margin} is ignored because margin_method="
-            f"{margin_method!r} chooses the margin; pass margin_method='fixed' "
-            "to test against it.",
-            UserWarning,
-            stacklevel=4,
-        )
-    auto = margin_method == "auto"
+) -> Tuple[float, str]:
+    """Return ``(margin, method used)`` for the rules other than 'relative'."""
     method = margin_method
-    if auto:
+    if method == "auto":
         d = len(phi_hat)
-        if d < MARGIN_AUTO_MIN_UNITS:
-            method, margin = "fixed", 0.0
-        elif d < MARGIN_MIXTURE_MIN_UNITS:
-            method = "gap"
-        else:
-            method = "mixture"
+        method = "gap" if d < MARGIN_MIXTURE_MIN_UNITS else "mixture"
         if verbose:
             print(f"[margin] method=auto -> {method} ({d} units)")
     if method == "fixed":
         if verbose:
             print(f"[margin] method=fixed, margin={margin:.4f}")
-        return float(margin), "fixed", auto
+        return float(margin), "fixed"
     if method == "gap":
-        return _gap_margin(phi_hat, verbose), "gap", auto
+        return _gap_margin(phi_hat, verbose), "gap"
     mixture = TwoComponentMixture().fit(phi_hat[np.isfinite(phi_hat)])
     margin = max(float(mixture.quantile(margin_quantile, "smaller")), 0.0)
     if verbose:
@@ -224,7 +265,7 @@ def _select_margin(
             f"[margin] mixture: means={mixture.means_.round(4)}, "
             f"weights={mixture.weights_.round(3)}, margin={margin:.4f}"
         )
-    return margin, "mixture", auto
+    return margin, "mixture"
 
 
 def wald_inference(
@@ -235,15 +276,17 @@ def wald_inference(
     groups: Optional[Sequence] = None,
     multitest_method: Optional[str] = None,
     var_floor_c: float = 0.1,
-    var_floor_method: str = "mixture",
+    var_floor_method: str = "auto",
     var_floor_quantile: float = 0.95,
     margin: float = 0.0,
     margin_method: str = "auto",
     margin_quantile: float = 0.95,
+    margin_fraction: float = 0.01,
     alternative: str = "two-sided",
     target: Optional[str] = None,
     verbose: bool = False,
     feature_names: Optional[Sequence] = None,
+    relative: Optional[Tuple[float, np.ndarray]] = None,
 ) -> ConfIntResults:
     """Wald intervals and tests from estimates and raw standard errors.
 
@@ -251,11 +294,19 @@ def wald_inference(
     arguments. ``n`` is the number of observations behind the estimates, used
     by the fixed variance floor ``var_floor_c / sqrt(n)``; ``groups`` holds the
     unit names of group-level results.
+
+    The relative margin needs the per-observation contributions, which this
+    function does not see: with ``margin_method='relative'``, pass
+    ``relative=(m, se)`` from :func:`relative_margin`, where ``se`` holds the
+    standard errors of ``phi_hat - m``; :func:`conf_int` and
+    :meth:`ExplanationResults.conf_int` do this. Without contributions the
+    default here is ``margin_method='auto'``.
     """
     check.integer(n, "n", 2)
     check.probability(alpha, "alpha")
     check.probability(margin_quantile, "margin_quantile")
     check.probability(var_floor_quantile, "var_floor_quantile")
+    check.probability(margin_fraction, "margin_fraction")
     check.real(margin, "margin")
     check.real(var_floor_c, "var_floor_c")
     check.choice(alternative, "alternative", _ALTERNATIVES)
@@ -277,6 +328,39 @@ def wald_inference(
         or len(groups) != len(phi_hat)
     ):
         raise ValueError("groups must have one name per estimate")
+    if margin != 0 and margin_method != "fixed":
+        warnings.warn(
+            f"margin={margin} is ignored because margin_method="
+            f"{margin_method!r} chooses the margin; pass margin_method='fixed' "
+            "to test against it.",
+            UserWarning,
+            stacklevel=3,
+        )
+    # The floor guards tests whose margin can be at or near zero, where the
+    # influence function of a quadratic functional degenerates. The relative
+    # margin keeps the null boundary away from zero and needs no floor.
+    if var_floor_method == "auto":
+        var_floor_method = "none" if margin_method == "relative" else "mixture"
+    if margin_method == "relative":
+        if relative is None:
+            raise ValueError(
+                "margin_method='relative' needs the per-observation "
+                "contributions: use conf_int() or ExplanationResults.conf_int(), "
+                "or choose another margin_method."
+            )
+        margin, se_raw = relative
+        se_raw = check.numeric(se_raw, "relative standard errors")
+        if se_raw.shape != phi_hat.shape or (se_raw < 0).any():
+            raise ValueError(
+                "relative must hold the margin and one nonnegative standard "
+                "error per estimate"
+            )
+        margin, margin_method_used = float(margin), "relative"
+        if verbose:
+            print(
+                f"[margin] relative: {margin_fraction:g} x total importance, "
+                f"margin={margin:.4f}"
+            )
     se = _stabilized_se(
         np.asarray(se_raw, dtype=float),
         n,
@@ -284,9 +368,10 @@ def wald_inference(
         var_floor_method,
         var_floor_quantile,
     )
-    margin, margin_method_used, margin_auto = _select_margin(
-        phi_hat, margin, margin_method, margin_quantile, verbose
-    )
+    if margin_method != "relative":
+        margin, margin_method_used = _select_margin(
+            phi_hat, margin, margin_method, margin_quantile, verbose
+        )
     # Under the gap rule, the margin is the estimate of one unit, whose
     # z-statistic is therefore 0; summaries mark it.
     if margin_method_used == "gap" and margin > 0:
@@ -331,7 +416,6 @@ def wald_inference(
         "ci_upper": ci_upper,
         "reject_null": reject_null,
         "pvalue": pvalues,
-        "margin_auto": margin_auto,
         "margin_units": margin_units,
     }
     if multitest_method is not None:
@@ -364,6 +448,7 @@ def wald_inference(
         "margin": float(margin),
         "margin_method": margin_method_used,
         "margin_quantile": margin_quantile,
+        "margin_fraction": margin_fraction if margin_method_used == "relative" else None,
         "var_floor_method": var_floor_method,
         "var_floor_c": var_floor_c,
         "var_floor_quantile": var_floor_quantile,
@@ -380,11 +465,12 @@ def conf_int(
     n_folds: int = 1,
     multitest_method: Optional[str] = None,
     var_floor_c: float = 0.1,
-    var_floor_method: str = "mixture",
+    var_floor_method: str = "auto",
     var_floor_quantile: float = 0.95,
     margin: float = 0.0,
-    margin_method: str = "auto",
+    margin_method: str = "relative",
     margin_quantile: float = 0.95,
+    margin_fraction: float = 0.01,
     alternative: str = "two-sided",
     verbose: bool = False,
 ) -> ConfIntResults:
@@ -412,9 +498,11 @@ def conf_int(
         sums. ``groups=np.arange(d)`` makes every feature its own group, so
         that each feature is thresholded.
     alpha, multitest_method, var_floor_c, var_floor_method, \
-var_floor_quantile, margin, margin_method, margin_quantile, alternative, verbose
+var_floor_quantile, margin, margin_method, margin_quantile, margin_fraction, \
+alternative, verbose
         As in :meth:`ExplanationResults.conf_int`. The fixed variance floor is
-        ``var_floor_c / sqrt(n)``.
+        ``var_floor_c / sqrt(n)``. The total importance of the relative
+        margin sums all columns of ``ueifs`` with nonnegative means.
 
     Returns
     -------
@@ -449,13 +537,16 @@ var_floor_quantile, margin, margin_method, margin_quantile, alternative, verbose
     if n_folds > 1:
         root_n *= np.sqrt((n_folds - 1) / n_folds)
     if groups is None:
-        names = None
-        phi_hat = ueifs.mean(axis=0)
-        se_raw = ueifs.std(axis=0, ddof=1) / root_n
+        names, units = None, ueifs
     else:
-        names, phi_hat, se_raw = group_scores(
-            ueifs, groups, threshold_null, root_n, feature_names
+        names, units = group_contributions(
+            ueifs, groups, threshold_null, feature_names
         )
+    phi_hat = units.mean(axis=0)
+    se_raw = units.std(axis=0, ddof=1) / root_n
+    relative = None
+    if margin_method == "relative":
+        relative = relative_margin(ueifs, units, margin_fraction, root_n)
     ci = wald_inference(
         phi_hat,
         se_raw,
@@ -470,8 +561,10 @@ var_floor_quantile, margin, margin_method, margin_quantile, alternative, verbose
         margin=margin,
         margin_method=margin_method,
         margin_quantile=margin_quantile,
+        margin_fraction=margin_fraction,
         alternative=alternative,
         verbose=verbose,
+        relative=relative,
     )
     if groups is not None:
         ci.settings["threshold_null"] = threshold_null

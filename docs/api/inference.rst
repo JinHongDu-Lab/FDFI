@@ -33,3 +33,7 @@ Functions
 .. autofunction:: fdfi.inference.conf_int
 
 .. autofunction:: fdfi.inference.wald_inference
+
+.. autofunction:: fdfi.inference.relative_margin
+
+.. autofunction:: fdfi.inference.group_contributions

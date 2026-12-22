@@ -314,11 +314,12 @@ class ExplanationResults(_ResultBase):
         threshold_null: bool = True,
         multitest_method: Optional[str] = None,
         var_floor_c: float = 0.1,
-        var_floor_method: str = "mixture",
+        var_floor_method: str = "auto",
         var_floor_quantile: float = 0.95,
         margin: float = 0.0,
-        margin_method: str = "auto",
+        margin_method: str = "relative",
         margin_quantile: float = 0.95,
+        margin_fraction: float = 0.01,
         alternative: str = "two-sided",
         verbose: bool = False,
     ) -> "ConfIntResults":
@@ -348,30 +349,41 @@ class ExplanationResults(_ResultBase):
             ``statsmodels.stats.multitest.multipletests``, e.g., 'bonferroni',
             'holm', 'fdr_bh' (Benjamini-Hochberg), 'fdr_by'.
         var_floor_c : float, default=0.1
-            Constant for the variance floor.
-        var_floor_method : str, default='mixture'
-            Method for variance floor calculation ('mixture' or 'fixed').
+            Constant of the fixed variance floor ``var_floor_c / sqrt(n)``.
+        var_floor_method : str, default='auto'
+            Floor added to the squared standard errors: 'none', 'mixture' (a
+            quantile of a two-component mixture fitted to the standard errors)
+            or 'fixed'. 'auto' uses no floor with the relative margin and
+            'mixture' with the other margins. The floor guards tests whose
+            margin can be at or near zero, where the influence function of a
+            quadratic functional degenerates and Wald inference is not valid.
         var_floor_quantile : float, default=0.95
             Quantile for the 'mixture' variance floor method.
         margin : float, default=0.0
             Margin ``m`` of the null hypothesis ``H0: phi <= m`` when
             ``margin_method='fixed'``.
-        margin_method : str, default='auto'
-            How ``m`` is set: 'fixed' uses ``margin``; 'gap' and 'mixture'
-            choose it from the estimates (the top of the cluster of small
-            estimates, by the largest log-scale gap or a two-component
-            mixture); 'auto' uses ``m = 0`` with fewer than 10 units, 'gap'
-            with fewer than 30 and 'mixture' otherwise. Importance is a
-            quadratic functional, so Wald inference is not valid near zero;
-            testing a practical null ``phi <= m`` makes it conservative there.
-            With ``m = 0`` (fewer than 10 units) it is not, and a feature with
-            no effect but a small positive estimate can be significant.
-            A margin chosen from the estimates is exploratory: the intervals
+        margin_method : str, default='relative'
+            How ``m`` is set. 'relative' tests whether a unit carries more
+            than the fraction ``margin_fraction`` of the total importance:
+            ``m = c * total``, where the total is the sum of the estimates of
+            all features, with negative estimates set to zero. The standard
+            error, interval and z-statistic of each unit are those of
+            ``phi_u - m``, computed from the pseudo outcomes of each
+            observation, so they include the sampling error of ``m``. At the
+            null boundary ``phi_u = m > 0`` Wald inference is regular, so no
+            variance floor is needed. 'fixed' uses ``margin``, prespecified
+            on the scale of the importance. 'gap' and 'mixture' choose ``m``
+            from the estimates (the top of the cluster of small estimates, by
+            the largest log-scale gap or a two-component mixture); 'auto'
+            uses 'gap' with fewer than 30 units and 'mixture' otherwise. A
+            margin chosen from the estimates is exploratory: the intervals
             and p-values do not account for its selection, and under the gap
             rule the unit whose estimate equals ``m`` has z-statistic 0.
-            Prespecify ``m`` for confirmatory use.
         margin_quantile : float, default=0.95
             Quantile for the 'mixture' margin method.
+        margin_fraction : float, default=0.01
+            Fraction ``c`` of the total importance for the relative margin,
+            strictly between 0 and 1.
         alternative : str, default='two-sided'
             Interval type ('two-sided', 'greater', or 'less'). With
             'two-sided' and 'greater', a unit is significant when its interval
@@ -379,7 +391,9 @@ class ExplanationResults(_ResultBase):
             is ``min(1, 2 * P(Z > zscore))``, which is below ``alpha`` exactly
             when the two-sided interval lies above ``m``. With 'less', it is
             significant when its interval lies below ``m``. The intervals are
-            for ``phi``; compare them with ``m``, not with 0.
+            for ``phi``; compare them with ``m``, not with 0. With the
+            relative margin, their half-width uses the standard error of
+            ``phi_u - m``.
         verbose : bool, default=False
             Whether to print debug information.
 
@@ -400,30 +414,45 @@ class ExplanationResults(_ResultBase):
         >>> results.conf_int(groups={"a": [0, 1], "b": [2]}, target="Z")
         """
         # Imported here: fdfi.inference imports this module.
-        from .inference import group_scores, wald_inference
+        from .inference import group_contributions, relative_margin, wald_inference
 
         target = self._check_target(target)
         check.boolean(threshold_null, "threshold_null")
         n = self.n or 0
         if n < 2:
             raise ValueError("conf_int() needs at least two explained observations.")
-        if groups is not None:
-            # Group standard errors need the pseudo outcomes of each observation.
-            ueifs = self._ueifs(f"ueifs_{target}")
+        relative = None
+        if groups is not None or margin_method == "relative":
+            # Group standard errors and the relative margin need the pseudo
+            # outcomes of each observation.
+            try:
+                ueifs = self._ueifs(f"ueifs_{target}")
+            except ValueError as exc:
+                if groups is None:
+                    raise ValueError(
+                        f"{exc} The default margin_method='relative' needs them "
+                        "as well; pass a prespecified margin with "
+                        "margin_method='fixed'."
+                    ) from exc
+                raise
             root_n = np.sqrt(ueifs.shape[0])
             if self.n_folds > 1:
                 root_n *= np.sqrt((self.n_folds - 1) / self.n_folds)
-            names, phi_hat, se_raw = group_scores(
+        if groups is not None:
+            names, units = group_contributions(
                 ueifs,
                 groups,
                 threshold_null,
-                root_n,
                 self._names(target) if self.feature_names is not None else None,
             )
+            phi_hat = units.mean(axis=0)
+            se_raw = units.std(axis=0, ddof=1) / root_n
         else:
-            names = None
+            names, units = None, ueifs if margin_method == "relative" else None
             phi_hat = self._data[f"phi_{target}"]
             se_raw = self._data[f"se_{target}"]
+        if margin_method == "relative":
+            relative = relative_margin(ueifs, units, margin_fraction, root_n)
 
         ci = wald_inference(
             phi_hat,
@@ -438,10 +467,12 @@ class ExplanationResults(_ResultBase):
             margin=margin,
             margin_method=margin_method,
             margin_quantile=margin_quantile,
+            margin_fraction=margin_fraction,
             alternative=alternative,
             target=target,
             feature_names=self._names(target) if groups is None else None,
             verbose=verbose,
+            relative=relative,
         )
         ci.settings["explainer"] = self.explainer_name
         ci.settings["method"] = "cpi" if self.method == "both" else self.method
@@ -529,8 +560,10 @@ class ConfIntResults(_ResultBase):
     The dictionary ``settings`` holds the settings with a single value:
     ``explainer``, ``method`` ('cpi' or 'scpi'), ``target``, ``alpha``,
     ``alternative``, ``multitest_method``, ``margin`` (the ``m`` of
-    ``H0: phi <= m``), ``margin_method`` (the rule that set it: 'fixed',
-    'gap' or 'mixture'), ``margin_quantile``, ``var_floor_method``,
+    ``H0: phi <= m``), ``margin_method`` (the rule that set it: 'relative',
+    'fixed', 'gap' or 'mixture'), ``margin_quantile``, ``margin_fraction``
+    (the fraction of the total importance, or ``None`` for the other rules),
+    ``var_floor_method`` ('none', 'mixture' or 'fixed'),
     ``var_floor_c``, ``var_floor_quantile`` and ``threshold_null`` (``None``
     without ``groups``). ``summary()`` gives a formatted table.
     """
@@ -613,10 +646,13 @@ class ConfIntResults(_ResultBase):
         """Return the null hypothesis line and the decision rule line."""
         margin = self.settings["margin"]
         method = self.settings["margin_method"]
-        if method != "fixed":
+        fraction = self.settings.get("margin_fraction")
+        if method == "relative":
+            how = f"{100 * fraction:g}% of the total importance"
+            if fraction > 0:
+                how += f", {margin / fraction:.4f}"
+        elif method != "fixed":
             how = f"{method} rule, chosen from the estimates"
-        elif self._data.get("margin_auto"):
-            how = "fixed at 0 by the automatic rule with fewer than 10 units"
         else:
             how = "fixed"
         m_str = "0" if margin == 0 else f"{margin:.4f}"
@@ -757,6 +793,8 @@ class FeatureImportanceSummary:
         self._ci = ci
         self.title = title
         self._notes = list(ci._null_hypothesis())
+        if ci.settings.get("margin_method") == "relative":
+            self._notes.append("Std Err and bounds include the sampling error of m.")
         if len(ci._data["margin_units"]):
             self._notes.append("(m) The estimate of this unit is m, so its z is 0.")
 

@@ -100,14 +100,17 @@ class TestConfIntResults:
         _, results = fitted_ot
         ci = results.conf_int()
         assert ci.get_pvalue_adj() is None
-        # Five features: the automatic rule fixes the margin at 0.
+        phi = results.get_phi_X()
+        # The default margin is 1% of the total importance, without a floor.
         assert ci.settings == {
             "explainer": "OTExplainer", "method": "cpi", "target": "X",
             "alpha": 0.05, "alternative": "two-sided", "multitest_method": None,
-            "margin": 0.0, "margin_method": "fixed", "margin_quantile": 0.95,
-            "var_floor_method": "mixture", "var_floor_c": 0.1,
-            "var_floor_quantile": 0.95, "threshold_null": None,
+            "margin": pytest.approx(0.01 * phi[phi >= 0].sum()),
+            "margin_method": "relative", "margin_quantile": 0.95,
+            "margin_fraction": 0.01, "var_floor_method": "none",
+            "var_floor_c": 0.1, "var_floor_quantile": 0.95, "threshold_null": None,
         }
+        assert results.conf_int(margin_fraction=0.05).settings["margin_fraction"] == 0.05
         kwargs = dict(alpha=0.1, target="Z", alternative="greater",
                       multitest_method="holm", margin=0.01, margin_method="fixed",
                       margin_quantile=0.9, var_floor_method="fixed",
@@ -115,6 +118,7 @@ class TestConfIntResults:
         ci = results.conf_int(**kwargs)
         for key, value in kwargs.items():
             assert ci.settings[key] == value
+        assert ci.settings["margin_fraction"] is None
 
     def test_settings_record_threshold_null_for_groups(self, fitted_ot):
         from fdfi.inference import conf_int

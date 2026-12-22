@@ -197,7 +197,7 @@ def test_crossfit_frames_and_new_data(data, estimator):
     result = cf()
     assert result.conf_int().names == list(X)
     new = cf(X.iloc[60:], y=y.iloc[60:])
-    assert new.n == 36 and new.conf_int().names == list(X)
+    assert new.n == 36 and new.conf_int(margin_method="fixed").names == list(X)
     assert all(e.feature_names == tuple(X) for e in cf.fold_explainers)
     with pytest.raises(ValueError, match="order"):
         cf(X.iloc[:, ::-1])

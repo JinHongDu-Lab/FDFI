@@ -220,13 +220,18 @@ The settings with a single value are in the dictionary ``ci.settings``:
      - The margin ``m`` of ``H0: phi <= m`` (see :doc:`statistical_inference`).
    * - ``"margin_method"``
      - ``str``
-     - The rule that set the margin: ``'fixed'``, ``'gap'``, or ``'mixture'``.
+     - The rule that set the margin: ``'relative'``, ``'fixed'``, ``'gap'``,
+       or ``'mixture'``.
    * - ``"margin_quantile"``
      - ``float``
      - Quantile of the ``'mixture'`` margin rule.
+   * - ``"margin_fraction"``
+     - ``float`` or ``None``
+     - Fraction of the total importance of the ``'relative'`` margin.
    * - ``"var_floor_method"``
      - ``str``
-     - Variance floor of the standard errors: ``'mixture'`` or ``'fixed'``.
+     - Variance floor of the standard errors: ``'none'``, ``'mixture'`` or
+       ``'fixed'``.
    * - ``"var_floor_c"``
      - ``float``
      - Constant of the ``'fixed'`` variance floor.

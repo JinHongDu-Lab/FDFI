@@ -107,12 +107,17 @@ def test_crossfit_groups_unavailable_after_new_data():
                       nsamples=5, random_state=0)
     crossfit = cf()
     new = cf(X[:50], y=y[:50])
-    assert isinstance(new.conf_int(target="X"), ConfIntResults)
+    assert isinstance(new.conf_int(target="X", margin_method="fixed"), ConfIntResults)
+    # The relative margin needs the pseudo outcomes of each observation.
+    with pytest.raises(ValueError, match="margin_method='fixed'"):
+        new.conf_int()
     assert crossfit.n_folds == 2 and new.n_folds == 2
     for call in (lambda: new.conf_int(target="X", groups={"a": [0, 1]}),
                  new.get_ueifs_X, new.get_ueifs_Z):
         with pytest.raises(ValueError, match=r"Crossfitting on new data \(cf\(X_new\)\)"):
             call()
-    assert f"Number of units: {X.shape[1]}" in new.conf_int().summary().as_text()
+    assert f"Number of units: {X.shape[1]}" in new.conf_int(
+        margin_method="fixed"
+    ).summary().as_text()
     # The cross-fitted results keep their own pseudo outcomes.
     assert crossfit.conf_int(target="X", groups={"a": [0, 1]}).names == ["a"]

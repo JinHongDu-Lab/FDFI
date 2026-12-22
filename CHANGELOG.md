@@ -35,7 +35,8 @@
   value are in the dictionary ``ci.settings`` (``explainer``, ``method``,
   ``target``, ``alpha``, ``alternative``, ``multitest_method``, ``margin``,
   ``margin_method``, the rule that set the margin, ``margin_quantile``,
-  ``var_floor_method``, ``var_floor_c``, ``var_floor_quantile`` and, for
+  ``margin_fraction``, ``var_floor_method``, ``var_floor_c``,
+  ``var_floor_quantile`` and, for
   groups, ``threshold_null``). **Breaking:** replace
   ``get_groups()`` with ``names``, and ``get_alternative()``,
   ``get_multitest_method()``, ``get_margin()``, ``get_margin_method()`` and
@@ -67,13 +68,27 @@
   decision rule; it gives the z-statistic against ``m`` and marks with
   ``(m)`` the unit whose estimate is ``m`` under the gap rule (its
   z-statistic is 0). The printed ``ConfIntResults`` states ``H0`` too.
-- **Automatic margin with few units**: ``margin_method='auto'`` now uses
-  ``m = 0`` with fewer than 10 units, the gap rule with fewer than 30 and the
-  mixture rule otherwise. A margin chosen from a handful of estimates is one
-  of them. With ``m = 0`` the test is not conservative near zero, so a
-  feature with no effect but a small positive estimate (for example a
-  label-free score) can be significant; for confirmatory analyses, prespecify
-  the margin with ``margin_method='fixed'`` and use the fixed variance floor.
+- **Relative margin by default**: ``conf_int()`` now tests
+  ``H0: phi_u <= c * total`` (``margin_method='relative'``,
+  ``margin_fraction=0.01``): a unit is significant when it carries more than
+  1% of the total importance, the sum of the estimates of all features with
+  negative estimates set to zero. The test is the Wald test of the contrast
+  ``psi_u - c * psi_total`` of the per-observation contributions, so its
+  standard error includes the sampling error of ``m``, and its null boundary
+  lies away from zero, where the influence function does not degenerate.
+  It replaces the automatic margin chosen from the estimates, which could be
+  the estimate of a tested unit (``z = 0``, ``p = 0.5`` despite an interval
+  above 0). **Breaking:** default decisions change; pass
+  ``margin_method='auto'`` and ``var_floor_method='mixture'`` for the
+  0.2.1 defaults. The results of ``Crossfitting`` on new data keep no
+  per-observation contributions, so there ``conf_int()`` needs
+  ``margin_method='fixed'``.
+- **Variance floor only where needed**: the new default
+  ``var_floor_method='auto'`` uses no floor with the relative margin and the
+  mixture floor with the other margins; ``'none'`` turns the floor off.
+- The user guide and FAQ examples of the variance floor used argument names
+  that do not exist (``variance_floor_q``, ``variance_floor_method``); they
+  now use ``var_floor_quantile`` and ``var_floor_method``.
 - A nonzero ``margin`` with a ``margin_method`` other than ``'fixed'`` is
   ignored, as before, but now raises a ``UserWarning`` that says so.
 - One-sided (``'greater'``) p-values use the normal survival function, so

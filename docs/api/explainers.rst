@@ -56,7 +56,7 @@ with different settings:
    r1.conf_int(groups={"x0x1": [0, 1], "x2": [2]})
    print(r2.conf_int(multitest_method="fdr_bh").summary())
 
-``results.conf_int(alpha=0.05, alternative='two-sided', margin=0.0, multitest_method=None, ...)``
+``results.conf_int(alpha=0.05, alternative='two-sided', margin_method='relative', margin_fraction=0.01, multitest_method=None, ...)``
     Compute confidence intervals and p-values from the estimates and
     per-sample UEIFs held by ``results``. Returns a ``ConfIntResults`` with
     ``get_*()`` accessors, ``summary_frame()`` and ``significant()`` methods, and
@@ -91,7 +91,8 @@ without a suffix are CPI, and the SCPI fields have the suffix ``_scpi``
 the settings with a single value: ``explainer``, ``method``, ``target``,
 ``alpha``, ``alternative``, ``multitest_method``, ``margin``,
 ``margin_method`` (the rule that set the margin), ``margin_quantile``,
-``var_floor_method``, ``var_floor_c``, ``var_floor_quantile`` and
+``margin_fraction``, ``var_floor_method``, ``var_floor_c``,
+``var_floor_quantile`` and
 ``threshold_null`` (``None`` without ``groups``). ``ci.get_pvalue_adj()``
 returns ``None`` without multiple testing. Other getters raise ``KeyError``
 for unavailable fields.

@@ -44,24 +44,24 @@ narrow for the importance under the population covariance.
 Variance Floor
 --------------
 
-When many features have near-zero importance, their raw SEs can be
-spuriously small, causing inflated z-scores.  FDFI addresses this by fitting
-a :class:`~fdfi.utils.TwoComponentMixture` to the distribution of raw standard
-errors and using the upper quantile of the *smaller* (noise) component as a
-**variance floor**.  All SEs below the floor are clamped to the floor before
-computing z-statistics.
+Near ``phi_j = 0`` the raw SEs of a quadratic functional can be spuriously
+small, causing inflated z-scores in a test against a margin at or near zero.
+A **variance floor** adds a constant to the squared SEs,
+``se = sqrt(se_raw**2 + floor**2)``. With ``var_floor_method='mixture'`` the
+floor is the upper quantile (``var_floor_quantile``) of the *smaller* (noise)
+component of a :class:`~fdfi.utils.TwoComponentMixture` fitted to the raw SEs;
+with ``'fixed'`` it is ``var_floor_c / sqrt(n)``; ``'none'`` adds nothing.
 
-This prevents noise-level importances from appearing statistically significant
-and is especially useful when the number of features is large.
-
-**Controlling the floor**:
+The default, ``'auto'``, uses no floor with the default relative margin, whose
+null boundary is away from zero (see below), and the mixture floor with the
+other margins.
 
 .. code-block:: python
 
    ci = results.conf_int(
-       alpha=0.05,
-       variance_floor_q=0.90,     # quantile of the noise component (default 0.90)
-       variance_floor_method="mixture",
+       margin_method="fixed", margin=0.0,
+       var_floor_method="mixture",
+       var_floor_quantile=0.90,   # quantile of the noise component (default 0.95)
    )
 
 ----
@@ -72,15 +72,28 @@ The Margin Parameter
 ``conf_int()`` tests the null hypothesis ``H0: phi_j <= m`` for a margin
 ``m >= 0``. Feature importance is a quadratic functional, so at
 ``phi_j = 0`` its influence function degenerates and Wald intervals are not
-valid near zero. Testing a small practical null ``phi_j <= m``, like the
-variance floor, makes the inference conservative there.
+valid near zero; a test of ``phi_j <= 0`` can then report a feature with no
+effect but a small positive estimate (for example from an imperfect
+transformation) as significant.
 
-The intervals are for ``phi_j`` itself: a unit is significant when its
-interval lies above ``m`` (below ``m`` for ``alternative='less'``), not
-above 0. The table from ``ci.summary()`` states ``H0``, the value of ``m`` and
-the rule that set it, and gives the z-statistic ``(phi_j - m) / se``. The data
-frame from ``ci.summary_frame()`` holds the same results; there, read ``m``
-from ``ci.settings["margin"]``.
+By default the margin is **relative**: ``H0: phi_j <= c * total``, where the
+total is the sum of the estimates of all features (negative estimates set to
+zero) and ``c = margin_fraction`` is 0.01, so a unit is significant when it
+carries more than 1% of the total importance. The test is the Wald test of
+``phi_j - c * total``, whose per-observation contribution is
+``psi_j - c * psi_total``: its standard error includes the sampling error of
+``m``, and at the null boundary ``phi_j = m > 0`` the influence function does
+not degenerate, so the test is regular and needs no variance floor. For a
+group, ``psi_j`` is the sum of the contributions of its features; the total
+stays the sum over all features.
+
+The intervals are for ``phi_j`` itself (with the relative margin, their
+half-width uses the standard error of ``phi_j - m``): a unit is significant
+when its interval lies above ``m`` (below ``m`` for ``alternative='less'``),
+not above 0. The table from ``ci.summary()`` states ``H0``, the value of ``m``
+and the rule that set it, and gives the z-statistic ``(phi_j - m) / se``. The
+data frame from ``ci.summary_frame()`` holds the same results; there, read
+``m`` from ``ci.settings["margin"]``.
 
 .. list-table::
    :header-rows: 1
@@ -88,11 +101,15 @@ from ``ci.settings["margin"]``.
 
    * - ``margin_method``
      - Behaviour
-   * - ``'auto'`` (default)
-     - ``m = 0`` with fewer than 10 units, ``'gap'`` with fewer than 30, and
-       ``'mixture'`` otherwise.
+   * - ``'relative'`` (default)
+     - ``m = margin_fraction * total``, with ``margin_fraction=0.01``. Needs
+       the per-observation contributions, which the results of
+       ``Crossfitting`` on new data do not keep.
    * - ``'fixed'``
-     - Use the provided ``margin`` value.
+     - Use the provided ``margin`` value, prespecified on the scale of the
+       importance.
+   * - ``'auto'``
+     - ``'gap'`` with fewer than 30 units and ``'mixture'`` otherwise.
    * - ``'gap'``
      - Sort the estimates and set ``m`` to the top of the lower cluster, below
        the largest gap on the log scale. ``m`` is then the estimate of one
@@ -102,14 +119,12 @@ from ``ci.settings["margin"]``.
      - Fit a :class:`~fdfi.utils.TwoComponentMixture` to the estimates and use
        the upper quantile (``margin_quantile``) of the smaller component.
 
-A margin chosen from the estimates is exploratory: the intervals and p-values
-do not account for its selection, and with a handful of units it is one of a
-few numbers, which is why ``'auto'`` uses ``m = 0`` below 10 units. With
-``m = 0`` the test is not conservative near zero: a feature with no effect can
-have a small positive estimate, for example a label-free score, which is never
-negative, or one from an imperfect transformation, and then be reported as
-significant. For a confirmatory analysis, fix the margin in advance and use
-the fixed variance floor:
+The relative margin is set by the prespecified fraction ``c``, not chosen
+from the estimates. The ``'gap'``, ``'mixture'`` and ``'auto'`` margins are
+exploratory: the intervals and p-values do not account for the selection of
+``m``, and under the gap rule one unit's estimate is ``m``. A margin fixed on
+the scale of the importance is prespecified too; with ``m = 0`` use a
+variance floor:
 
 .. code-block:: python
 
