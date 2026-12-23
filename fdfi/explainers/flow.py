@@ -3,8 +3,9 @@ Flow-based DFI explainer using normalizing flows.
 """
 
 import numpy as np
-from typing import Optional, Union, Callable, Any, Tuple
+from typing import Optional, Union, Callable, Any, Dict, Tuple
 from .base import Explainer
+from .. import _validation as check
 from ..results import ExplanationResults
 
 
@@ -12,11 +13,17 @@ class FlowExplainer(Explainer):
     """
     Flow-based DFI explainer using normalizing flows.
     
-    Implements CPI (Conditional Permutation Importance) and 
-    SCPI (Sobol-CPI) methods. Both measure feature importance in Z-space:
+    Each call scores the counterfactual predictions with both averagings,
+    from the same draws, in Z-space:
 
-    - CPI: one half the average per-resample loss difference
-    - SCPI: loss difference after averaging counterfactual predictions
+    - ``'cpi'``: one half the average per-resample loss difference, with the
+      orthogonalizing term for squared or Brier loss when responses are
+      supplied
+    - ``'scpi'`` (Sobol-CPI): loss difference after averaging the
+      counterfactual predictions
+
+    Choose one with the ``averaging`` argument of ``results.conf_int()`` and
+    of the getters; the default is ``'cpi'``.
     
     For L2 loss with independent (disentangled) features, CPI and SCPI give
     similar results. SCPI is related to the Sobol total-order sensitivity index.
@@ -28,8 +35,8 @@ class FlowExplainer(Explainer):
     Parameters
     ----------
     model : callable
-        The model to explain. Should take (n, d) array and return (n,) predictions.
-    data : numpy.ndarray
+        A predictor returning one scalar per row of a matrix or frame.
+    data : numpy.ndarray or pandas.DataFrame
         Background data for fitting flow and resampling. Shape (n, d).
     flow_model : object, optional
         Pre-trained flow model. If None, will create default FlowMatchingModel.
@@ -45,11 +52,6 @@ class FlowExplainer(Explainer):
         - 'condperm': Conditional permutation (regress Z_j | Z_{-j})
     permuter : object, optional
         Regressor for conditional permutation method. Defaults to LinearRegression.
-    method : str, default='cpi'
-        Which importance method to use:
-        - 'cpi': normalized CPI - half the average loss difference
-        - 'scpi': Sobol-CPI - average predictions before applying the loss
-        - 'both': Compute both CPI and SCPI
     random_state : int, optional
         Seed for the counterfactual draws (``None`` means 0) and the default
         flow training seed.  Each call draws from a new stream spawned from
@@ -79,8 +81,6 @@ class FlowExplainer(Explainer):
         The fitted normalizing flow model.
     Z_full : numpy.ndarray
         Encoded background data in latent space.
-    method : str
-        The importance method being used ('cpi', 'scpi', or 'both').
     
     Examples
     --------
@@ -95,13 +95,10 @@ class FlowExplainer(Explainer):
     >>> X_train = np.random.randn(200, 5)
     >>> X_test = np.random.randn(50, 5)
     >>> 
-    >>> # CPI only (default)
-    >>> explainer = FlowExplainer(model, X_train, method='cpi')
+    >>> explainer = FlowExplainer(model, X_train)
     >>> results = explainer(X_test)
-    >>> 
-    >>> # SCPI (Sobol-CPI - different averaging order)
-    >>> explainer = FlowExplainer(model, X_train, method='scpi')
-    >>> results = explainer(X_test)
+    >>> results.conf_int()                     # CPI averaging (default)
+    >>> results.conf_int(averaging="scpi")     # SCPI averaging
     """
     
     def _repr_lines(self) -> list:
@@ -122,7 +119,6 @@ class FlowExplainer(Explainer):
         nsamples: int = 50,
         sampling_method: str = "resample",
         permuter: Optional[Any] = None,
-        method: str = "cpi",
         random_state: Optional[int] = None,
         verbose: Union[bool, str] = "final",
         compute_diagnostics: bool = True,
@@ -139,10 +135,16 @@ class FlowExplainer(Explainer):
             **kwargs,
         )
         
+        check.boolean(fit_flow, "fit_flow")
+        check.sampling(nsamples, sampling_method, flow=True)
+        if sampling_method == "condperm" and permuter is not None:
+            if not all(
+                callable(getattr(permuter, k, None)) for k in ("fit", "predict")
+            ):
+                raise TypeError("permuter must provide fit and predict for condperm")
         self.nsamples = nsamples
         self.sampling_method = sampling_method
         self._set_random_state(random_state)
-        self.method = method.lower()
         self.verbose = verbose
         self.kwargs = kwargs
         jacobian_mode = kwargs.get("jacobian_mode", "average")
@@ -161,8 +163,16 @@ class FlowExplainer(Explainer):
         self.diagnostics_solver_atol = kwargs.get("diagnostics_solver_atol", 1e-8)
         self.flow_training_seed = kwargs.get("flow_training_seed", self.random_state)
         
-        if self.method not in ("cpi", "scpi", "both"):
-            raise ValueError(f"method must be 'cpi', 'scpi', or 'both', got '{method}'")
+        check.integer(kwargs.get("jacobian_n_samples", 100), "jacobian_n_samples")
+        if self.flow_training_seed is not None:
+            check.integer(self.flow_training_seed, "flow_training_seed", 0, 2**32 - 1)
+        for prefix in ("flow_solver_", "diagnostics_solver_"):
+            check.solver(
+                getattr(self, prefix + "method"),
+                getattr(self, prefix + "rtol"),
+                getattr(self, prefix + "atol"),
+                prefix,
+            )
         
         # Set up permuter for condperm method
         if permuter is None:
@@ -176,14 +186,12 @@ class FlowExplainer(Explainer):
         self.Z_full = None
         
         if flow_model is not None:
-            # Use provided flow model.
-            # When compute_diagnostics=False (e.g. inside Crossfitting._crossfit),
-            # skip both the full-data encoding and the expensive high-precision
-            # diagnostic encoding — Z_full will be set externally by _crossfit.
+            if not callable(getattr(flow_model, "sample_batch", None)):
+                raise TypeError("flow_model must implement sample_batch()")
+            # The pool is needed only to sample from it or to compute
+            # diagnostics; _ueifs encodes it on first use.
             if self.compute_diagnostics:
-                self._encode_background()
-                if self.Z_full is not None:
-                    self._refresh_flow_diagnostics()
+                self.set_flow(flow_model)
         elif fit_flow and data is not None:
             # Create and fit default flow model
             self.fit_flow(num_steps=kwargs.get("num_steps", 5000), verbose=self.verbose)
@@ -203,7 +211,7 @@ class FlowExplainer(Explainer):
         
         Parameters
         ----------
-        X : numpy.ndarray, optional
+        X : numpy.ndarray or pandas.DataFrame, optional
             Data to fit on. If None, uses self.data.
         num_steps : int, default=5000
             Number of training steps.
@@ -220,8 +228,9 @@ class FlowExplainer(Explainer):
         self
             For method chaining.
         """
+        check.integer(num_steps, "num_steps", 0)
         if X is not None:
-            self.data = X
+            self._set_data(X)
         
         if self.data is None:
             raise ValueError("No data provided for flow fitting.")
@@ -234,6 +243,14 @@ class FlowExplainer(Explainer):
             ) from exc
 
         import torch
+        # Check the installed solver registry before training the built-in
+        # model. A custom flow may support different methods.
+        from ..models import validate_solver_method
+
+        validate_solver_method(self.flow_solver_method, "flow_solver_method")
+        validate_solver_method(
+            self.diagnostics_solver_method, "diagnostics_solver_method"
+        )
         if self.flow_training_seed is not None:
             torch.manual_seed(int(self.flow_training_seed))
             if torch.cuda.is_available():
@@ -284,6 +301,8 @@ class FlowExplainer(Explainer):
         self
             For method chaining.
         """
+        if not callable(getattr(flow_model, "sample_batch", None)):
+            raise TypeError("flow_model must implement sample_batch()")
         self.flow_model = flow_model
         self._encode_background()
         if self.Z_full is not None:
@@ -324,7 +343,16 @@ class FlowExplainer(Explainer):
             )
             if isinstance(Z, torch.Tensor):
                 Z = Z.cpu().numpy()
-        return Z
+        return self._flow_output(Z, X.shape)
+
+    @staticmethod
+    def _flow_output(values, shape):
+        values = check.numeric(values, "flow_model output")
+        if values.shape != shape:
+            raise ValueError(
+                f"flow_model output must have shape {shape}, got {values.shape}"
+            )
+        return values
     
     def _decode_to_X(
         self,
@@ -352,7 +380,7 @@ class FlowExplainer(Explainer):
             )
             if isinstance(X_hat, torch.Tensor):
                 X_hat = X_hat.cpu().numpy()
-        return X_hat
+        return self._flow_output(X_hat, Z.shape)
 
     def _decode_from_Z(self, Z: np.ndarray) -> np.ndarray:
         """
@@ -370,7 +398,7 @@ class FlowExplainer(Explainer):
 
     def _refresh_flow_diagnostics(self) -> None:
         """Compute diagnostics from high-precision X -> Z -> X round-trip."""
-        if self.data is None or self.flow_model is None:
+        if not self.compute_diagnostics or self.data is None or self.flow_model is None:
             return
         Z_diag = self._encode_to_Z(
             self.data,
@@ -536,30 +564,35 @@ class FlowExplainer(Explainer):
             X_tilde_flat = self._decode_to_X(Z_tilde_flat)
             
             # Evaluate model: shape (nsamples, n)
-            y_tilde_flat = self.model(X_tilde_flat)
+            y_tilde_flat = self._predict(X_tilde_flat)
             y_tilde = y_tilde_flat.reshape(self.nsamples, n)
             
             # Normalized CPI: average per-resample loss differences, then / 2.
             #   φ_j^CPI = 0.5 E_b[L(r, Ỹ) - L(r, y)]
             ueifs_cpi[:, j] = self._ueif_from_counterfactuals(
-                y, y_tilde, method="cpi", y_true=y_true
+                y, y_tilde, averaging="cpi", y_true=y_true
             )
             
             # SCPI (Sobol-CPI): average predictions before applying the loss.
             #   φ_j^SCPI = L(r, E_b[Ỹ]) - L(r, y)
             ueifs_scpi[:, j] = self._ueif_from_counterfactuals(
-                y, y_tilde, method="scpi", y_true=y_true
+                y, y_tilde, averaging="scpi", y_true=y_true
             )
         
         return ueifs_cpi, ueifs_scpi
     
-    def _ueifs_by_method(
+    def _ueifs(
         self, X: np.ndarray, y: Optional[np.ndarray] = None
-    ) -> dict:
-        """Per-sample ``(ueifs_X, ueifs_Z)`` of CPI and SCPI, keyed by method."""
+    ) -> Dict[str, Tuple[np.ndarray, np.ndarray]]:
+        """Per-sample UEIFs of ``X`` for both averagings (see
+        :meth:`Explainer._ueifs`)."""
+        if self.sampling_method == "condperm" and X.shape[1] < 2:
+            raise ValueError("sampling_method='condperm' requires at least 2 features")
+        if self.sampling_method == "resample" and self.Z_full is None:
+            self._encode_background()
         Z = self._encode_to_Z(X)
         # Baseline predictions on the decoded X, for consistency with the flow.
-        y_pred = self.model(self._decode_to_X(Z))
+        y_pred = self._predict(self._decode_to_X(Z))
         ueifs_cpi, ueifs_scpi = self._phi_Z(Z, y_pred, self._call_key(), y_true=y)
 
         # Map to X-space via the Jacobian H = dX/dZ:
@@ -588,13 +621,6 @@ class FlowExplainer(Explainer):
             "scpi": (to_X(ueifs_scpi), ueifs_scpi),
         }
 
-    def _ueifs(
-        self, X: np.ndarray, y: Optional[np.ndarray] = None
-    ) -> Tuple[np.ndarray, np.ndarray]:
-        """Per-sample UEIFs ``(ueifs_X, ueifs_Z)`` of ``self.method`` (CPI for
-        ``'both'``); shared with :class:`Crossfitting`."""
-        return self._ueifs_by_method(X, y)["scpi" if self.method == "scpi" else "cpi"]
-
     def __call__(
         self, X: np.ndarray, y: Optional[np.ndarray] = None, **kwargs: Any
     ) -> ExplanationResults:
@@ -603,9 +629,9 @@ class FlowExplainer(Explainer):
 
         Parameters
         ----------
-        X : numpy.ndarray
+        X : numpy.ndarray or pandas.DataFrame
             Input data to explain. Shape (n_samples, n_features).
-        y : numpy.ndarray, optional
+        y : numpy.ndarray or pandas.Series, optional
             True outcomes, shape (n_samples,). When provided, uses the DFI
             loss-difference form; when omitted, the label-free divergence form
             is used.
@@ -615,24 +641,7 @@ class FlowExplainer(Explainer):
         Returns
         -------
         ExplanationResults
-            Result with ``get_*()`` accessors, ``importance()``,
-            ``to_frame()`` and ``top_features()``. Contains:
-            - phi_Z: Z-space importance (d,) - CPI or SCPI depending on method
-            - std_Z: Standard deviation (d,)
-            - se_Z: Standard error (d,)
-            - phi_X: X-space importance (d,) - transformed via Jacobian
-            - std_X: Standard deviation (d,)
-            - se_X: Standard error (d,)
-            When method='both', these are CPI and the result also includes
-            the SCPI fields with suffix ``_scpi``.
+            Result with ``get_*()`` accessors, ``summary_frame()`` and
+            ``conf_int()``, holding both averagings (see the class docstring).
         """
-        if self.method != "both":
-            return self._explain(X, y)
-        ueifs = self._ueifs_by_method(X, y)
-        self.ueifs_X, self.ueifs_Z = ueifs["cpi"]
-        results = self._moments(*ueifs["cpi"])
-        scpi = self._moments(*ueifs["scpi"])
-        results.update({f"{k}_scpi": v for k, v in scpi.items()})
-        n = X.shape[0]
-        self._cache_results(results, n)
-        return ExplanationResults(results, explainer_name=type(self).__name__, n=n)
+        return self._explain(X, y)

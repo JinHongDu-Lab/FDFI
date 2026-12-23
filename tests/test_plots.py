@@ -27,6 +27,15 @@ from fdfi.plots import (
 )
 from fdfi.results import ConfIntResults
 
+# Notebooks are found from this file, not the working directory, and the
+# copies a local Sphinx build leaves in docs/_build are not tested again.
+DOCS = Path(__file__).resolve().parents[1] / "docs"
+NOTEBOOKS = sorted(
+    p for p in DOCS.rglob("*.ipynb")
+    if not {"_build", ".ipynb_checkpoints"} & set(p.relative_to(DOCS).parts)
+)
+VISUALIZATION_NOTEBOOK = DOCS / "tutorials" / "visualization.ipynb"
+
 
 def _ci(score, ci_lower, ci_upper, alternative="two-sided", **fields):
     """ConfIntResults with the fields conf_int() always returns."""
@@ -38,12 +47,10 @@ def _ci(score, ci_lower, ci_upper, alternative="two-sided", **fields):
         "ci_upper": ci_upper,
         "reject_null": np.zeros(len(score), dtype=bool),
         "ranking": np.argsort(np.argsort(-score, kind="stable")) + 1,
-        "alternative": alternative,
-        "margin": 0.0,
-        "margin_method": "fixed",
     }
     data.update(fields)
-    return ConfIntResults(data)
+    settings = {"alternative": alternative, "margin": 0.0, "margin_method": "fixed"}
+    return ConfIntResults(data, settings)
 
 
 @pytest.fixture
@@ -334,10 +341,16 @@ class TestInferenceAndDiagnosticsPlots:
             diagnostics_plot(diagnostics, show=False)
 
 
+@pytest.mark.skipif(
+    not VISUALIZATION_NOTEBOOK.exists(),
+    reason="the documentation notebooks are not part of the source archive",
+)
 class TestTutorialSmoke:
     """Smoke checks for visualization tutorial integration."""
 
-    @pytest.mark.parametrize("path", sorted(Path("docs").rglob("*.ipynb")))
+    @pytest.mark.parametrize(
+        "path", NOTEBOOKS, ids=[str(p.relative_to(DOCS)) for p in NOTEBOOKS]
+    )
     def test_notebook_code_cells_have_valid_syntax(self, path):
         notebook = json.loads(path.read_text(encoding="utf-8"))
         for i, cell in enumerate(notebook["cells"]):
@@ -348,7 +361,7 @@ class TestTutorialSmoke:
                 ast.parse(source, filename=f"{path}:cell {i}")
 
     def test_visualization_tutorial_is_valid_json(self):
-        with open("docs/tutorials/visualization.ipynb", encoding="utf-8") as handle:
+        with open(VISUALIZATION_NOTEBOOK, encoding="utf-8") as handle:
             notebook = json.load(handle)
 
         assert notebook["nbformat"] == 4
@@ -358,7 +371,7 @@ class TestTutorialSmoke:
         )
 
     def test_visualization_tutorial_imports_existing_plot_functions(self):
-        with open("docs/tutorials/visualization.ipynb", encoding="utf-8") as handle:
+        with open(VISUALIZATION_NOTEBOOK, encoding="utf-8") as handle:
             notebook = json.load(handle)
 
         imported = set()
