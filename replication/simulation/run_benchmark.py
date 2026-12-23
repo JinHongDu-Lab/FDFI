@@ -95,12 +95,12 @@ def main():
     args = parser.parse_args()
 
     out = HERE / "rerun" if args.rerun else HERE
-    results = out / "results"
+    # Checkpoints, results and figures are kept per seed count, so a short
+    # check run does not mix with a full run.
+    tag = f"_{args.seeds}seeds" if args.rerun and args.seeds else ""
+    results = out / f"results{tag}"
     if args.rerun:
         results.mkdir(parents=True, exist_ok=True)
-        # Checkpoints are kept per seed count, so a short check run does not
-        # block a later full run (each run validates its saved settings).
-        tag = f"_{args.seeds}seeds" if args.seeds else ""
         if args.rerun in ("all", "benchmark"):
             work = out / "checkpoints" / f"benchmark{tag}"
             work.mkdir(parents=True, exist_ok=True)
@@ -109,7 +109,7 @@ def main():
             work = out / "checkpoints" / f"runtime{tag}"
             work.mkdir(parents=True, exist_ok=True)
             rerun_runtime(results, work, args.seeds)
-    plot(results, out / "figures")
+    plot(results, out / f"figures{tag}")
 
 
 if __name__ == "__main__":

@@ -15,9 +15,11 @@ OT, EOT and FDFI times to fdfi 0.3.0 (``benchmark --families FDFI`` and
 ``--families``); ``--baselines`` runs LOCO and CPI. ``runtime`` times OT, EOT
 and FDFI only (or those given with ``--methods``); the LOCO, CPI, nLOCO, dLOCO
 and SHAP timings do not call fdfi and are kept from
-``results/runtime_results.csv``.
-``merge`` replaces the rows of every method that was rerun and keeps the
-others.
+``results/runtime_results.csv``, so that Figure 2 is comparable only on the
+machine of the reported results; elsewhere, use ``run_benchmark.py --rerun
+runtime``, which times all methods.
+``merge`` replaces the rows of every method that was rerun, once all seeds are
+complete, and keeps the others.
 
 Worker processes share one GPU for flow training. The runtime study runs
 sequentially and should be run on an otherwise idle machine, because it
@@ -161,6 +163,11 @@ def merge():
         features["repetition"] = features["seed"].map(index)
         features.to_csv(WORK / "feature_results.csv", index=False)
         summary = simulation.summarize(features, 2000)
+        if (summary["successful_repetitions"] != len(schedule)).any():
+            raise SystemExit(
+                f"merge needs all {len(schedule)} seeds of every setting that was "
+                "rerun; results/ is unchanged"
+            )
         for version in ("cpi", "scpi"):
             path = results / f"simulation_benchmark_{version}.csv"
             saved = read(path)

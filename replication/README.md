@@ -55,8 +55,8 @@ replication/
   and the times of OT, EOT and FDFI, computed with 0.3.0; version 0.3.0
   changes the inference interface, not the benchmark calculations, and gives
   the same numbers.
-- `requirements.txt`: the Python packages and versions used for the reported
-  results.
+- `requirements.txt`: the Python packages and versions of the replication
+  environment.
 - `requirements-lock.txt`: the complete list of installed packages, including
   indirect dependencies, from the Linux environment used for the reruns
   (`pip freeze`; the `torch` wheel is the CUDA build).
@@ -143,9 +143,14 @@ Both result classes also provide `summary_frame()` for a pandas table.
 
 All reported results were computed on one Linux machine with dual Intel Xeon
 Platinum 8580 CPUs (240 logical cores), 1 TB of RAM, and an NVIDIA RTX PRO 6000
-Blackwell Workstation Edition GPU, in the environment of
-`requirements-lock.txt`. Rerun results may differ slightly from the reported
-ones in numerical values because of differences in hardware.
+Blackwell Workstation Edition GPU. The case studies, the benchmark results of
+FDFI, and the times of OT, EOT and FDFI were computed in the environment of
+`requirements-lock.txt` (Python 3.13.18, fdfi 0.3.0). The other benchmark
+results (LOCO, CPI, DFI-OT and DFI-EOT) and times (LOCO, CPI, nLOCO, dLOCO and
+SHAP) are from earlier runs with Python 3.10.19. A rerun of all benchmark
+settings with two seeds in the current environment gave the same results for
+these four methods up to rounding. Rerun results may differ slightly from the
+reported ones in numerical values because of differences in hardware.
 
 ### 3.1 Case studies (Sections 4 and 5)
 
@@ -194,8 +199,9 @@ The commands work as follows.
 - `python run_benchmark.py --rerun` runs both studies.
 - `--seeds N` reruns with the first `N` seeds instead of 50 (benchmark) or 16
   (runtime), for example `python run_benchmark.py --rerun --seeds 1` to check
-  the setup. Rerun results and figures are written to `rerun/`; checkpoints
-  are kept per seed count, so a check run does not interfere with a full run.
+  the setup. Rerun results and figures are written to `rerun/`, in separate
+  folders per seed count (for example `rerun/results_1seeds/`), so a check run
+  does not interfere with a full run.
 - Without a GPU, the flow of FDFI is trained on the CPU, which is much slower.
 
 **Platform.** The simulated covariates are drawn with NumPy's
@@ -244,8 +250,10 @@ python rerun_parallel.py merge      # update results/ and draw Figures 1, 2 and 
   wall-clock times. Run it on an otherwise idle machine. It times only OT, EOT
   and FDFI, or the methods given with `--methods` (e.g. `--methods OT EOT`);
   the times of the other methods are kept from `results/runtime_results.csv`.
+  On another machine, use `python run_benchmark.py --rerun runtime` instead,
+  which times all methods; otherwise Figure 2 mixes times from two machines.
 - `merge` replaces the rows of every method that was rerun in `results/` and
-  keeps the other rows.
+  keeps the other rows. It needs all 50 seeds of the benchmark.
 - Intermediate results are written to `rerun/parallel/`, which holds one
   selection of `--families` and one of `--methods`. Before running another
   selection, run `merge` and move that folder away.
