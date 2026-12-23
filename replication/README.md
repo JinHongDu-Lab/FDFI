@@ -219,8 +219,7 @@ many cores, `rerun_parallel.py` gives the same results in a few hours by
 running the seeds in parallel worker processes, which share one GPU for flow
 training. It was used to compute the results in `results/` with fdfi 0.2.1,
 and those of FDFI and the OT, EOT and FDFI times with fdfi 0.3.0
-(`benchmark --families FDFI`, then `merge --base` with the feature results of
-the earlier run):
+(`benchmark --families FDFI` and `runtime`, then `merge`):
 
 ```bash
 cd simulation
@@ -240,10 +239,7 @@ python rerun_parallel.py merge      # update results/ and draw Figures 1, 2 and 
   and FDFI, or the methods given with `--methods` (e.g. `--methods OT EOT`);
   the times of the other methods are kept from `results/runtime_results.csv`.
 - `merge` replaces the rows of every method that was rerun in `results/` and
-  keeps the other rows. After a `benchmark` run of only some `--families`,
-  give it the feature results of the run being updated with `--base`, so that
-  the rerun methods keep the bootstrap draws of their intervals, which depend
-  on the position of their rows.
+  keeps the other rows.
 - Intermediate results are written to `rerun/parallel/`.
 
 On the machine described above, with 50 workers of 4 threads, the benchmark took

@@ -174,14 +174,17 @@
 - The FDFI rows of the benchmark (Figures 1 and B.1) and the DFI-OT, DFI-EOT
   and FDFI times of Figure 2 were recomputed with fdfi 0.3.0 and Python
   3.13.18 on the machine of the reported results, whose GPU software had
-  changed since the earlier run. The AUC, power and Type-I error of FDFI and
-  their bootstrap intervals are unchanged; the mean times are 2-14% lower.
+  changed since the earlier run. The AUC, power and Type-I error of FDFI are
+  unchanged; the mean times are 2-14% lower.
+- The bootstrap intervals of the benchmark summaries (the shaded bands of
+  Figures 1 and B.1) now all use one fixed seed. Each interval had a seed set
+  by the position of its rows in the results table, so ``run_benchmark.py
+  --rerun`` and ``rerun_parallel.py``, which collect the rows in different
+  orders, gave slightly different bands. The intervals were recomputed from the
+  saved results; the band edges move by at most 0.012, and the curves are
+  unchanged.
 - ``rerun_parallel.py``: ``benchmark --families`` and ``runtime --methods``
-  run only the given methods. After a benchmark run of only some families,
-  ``merge --base`` puts the new rows in place of those in the feature results
-  of the earlier run, so that every method keeps the bootstrap seeds of its
-  intervals, which depend on the position of its rows; ``merge`` refuses such
-  a run without ``--base``. ``merge`` keeps the order and the exact values of
+  run only the given methods. ``merge`` keeps the order and the exact values of
   the rows it does not replace.
 - ``case_studies.py`` no longer suppresses warnings. Both case studies keep
   their data in pandas data frames (case study 1 explains ``rf.predict``),

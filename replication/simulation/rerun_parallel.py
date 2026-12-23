@@ -3,8 +3,8 @@
 This script runs the same design, seeds and inference as
 ``run_benchmark.py --rerun``, but splits the 50 seeds over worker processes.
 It was used to update Figures 1, 2 and B.1 to fdfi 0.2.1, and FDFI and the
-OT, EOT and FDFI times to fdfi 0.3.0 (``benchmark --families FDFI``, then
-``merge --base``):
+OT, EOT and FDFI times to fdfi 0.3.0 (``benchmark --families FDFI`` and
+``runtime``, then ``merge``):
 
     python rerun_parallel.py benchmark --workers 50 --threads 4
     python rerun_parallel.py benchmark --baselines --workers 50 --threads 4
@@ -16,11 +16,8 @@ OT, EOT and FDFI times to fdfi 0.3.0 (``benchmark --families FDFI``, then
 and FDFI only (or those given with ``--methods``); the LOCO, CPI, nLOCO, dLOCO
 and SHAP timings do not call fdfi and are kept from
 ``results/runtime_results.csv``.
-``merge`` replaces the rows of every group that was rerun. After a benchmark
-run of only some ``--families``, give ``merge --base`` the feature results of
-the run being updated (its ``rerun/parallel/feature_results.csv``): the new
-rows replace its rows in place, so every method keeps the bootstrap seeds of
-its summary, which depend on the position of its rows.
+``merge`` replaces the rows of every method that was rerun and keeps the
+others.
 
 Worker processes share one GPU for flow training. The runtime study runs
 sequentially and should be run on an otherwise idle machine, because it
@@ -136,7 +133,7 @@ def _replace_rows(saved, new, keys):
     return merged
 
 
-def merge(base=None):
+def merge():
     import pandas as pd
 
     def read(path):
@@ -154,7 +151,7 @@ def merge(base=None):
     shard_files += sorted((WORK / "baselines").glob(pattern))
     if shard_files:
         features = pd.concat([read(f) for f in shard_files], ignore_index=True)
-        shard_methods = set(features["method"])
+        rerun = set(features["method"])
         failed = features[features["status"] != "SUCCESS"]
         if len(failed):
             example = failed["error"].iloc[0]
@@ -162,22 +159,8 @@ def merge(base=None):
         schedule = simulation.settings("fifty_seed")["seed_schedule"]
         index = {seed: i for i, seed in enumerate(schedule)}
         features["repetition"] = features["seed"].map(index)
-        groups = (set(FDFI_FAMILIES), {"LOCO", "CPI"})
-        partial = any(
-            0 < len(group & set(features["method"])) < len(group) for group in groups
-        )
-        if base is not None:
-            keys = ["sweep", "n", "rho", "seed", "method", "resampling_version", "feature"]
-            features = _replace_rows(read(base), features, keys)
-        elif partial:
-            raise SystemExit(
-                "only some methods of a group were rerun: give --base, the "
-                "feature results of the run being updated"
-            )
         features.to_csv(WORK / "feature_results.csv", index=False)
         summary = simulation.summarize(features, 2000)
-        rerun = set(summary["method"]) & set(shard_methods)
-        summary = summary[summary["method"].isin(rerun)]
         for version in ("cpi", "scpi"):
             path = results / f"simulation_benchmark_{version}.csv"
             saved = read(path)
@@ -222,9 +205,6 @@ def main():
     parser.add_argument("--methods", nargs="+", choices=FDFI_RUNTIME_METHODS,
                         default=list(FDFI_RUNTIME_METHODS),
                         help="methods timed by runtime (default: OT EOT FDFI)")
-    parser.add_argument("--base", type=Path, default=None,
-                        help="merge: feature results of the run being updated, "
-                             "needed after a run of only some --families")
     args = parser.parse_args()
     if args.step == "benchmark":
         run_benchmark(args.workers, args.threads, args.seeds or 50, args.baselines,
@@ -232,7 +212,7 @@ def main():
     elif args.step == "runtime":
         run_runtime(args.seeds, args.methods)
     else:
-        merge(args.base)
+        merge()
 
 
 if __name__ == "__main__":

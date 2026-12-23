@@ -665,7 +665,11 @@ def _scenarios(cfg: dict[str, object]) -> list[dict[str, object]]:
 
 
 def _bootstrap_interval(values: np.ndarray, seed: int, draws: int) -> tuple[float, float]:
-    """Percentile bootstrap interval for a mean over independent repetitions."""
+    """Percentile bootstrap interval for a mean over independent repetitions.
+
+    Every interval uses the same fixed seed, so it depends only on the values
+    and not on the order in which the results were collected.
+    """
     values = np.asarray(values, dtype=float)
     if len(values) < 2:
         mean = float(values.mean())
@@ -680,7 +684,7 @@ def summarize(feature_results: pd.DataFrame, bootstrap_draws: int) -> pd.DataFra
     successful = feature_results.loc[feature_results["status"] == "SUCCESS"].copy()
     keys = ["sweep", "n", "rho", "method", "resampling_version"]
     rows: list[dict[str, object]] = []
-    for group_index, (group_keys, frame) in enumerate(successful.groupby(keys, sort=False)):
+    for group_keys, frame in successful.groupby(keys, sort=False):
         per_rep = []
         for repetition, rep_frame in frame.groupby("repetition"):
             active_c1 = rep_frame.loc[rep_frame["truth_group"] == "active_C1"]
@@ -722,9 +726,7 @@ def summarize(feature_results: pd.DataFrame, bootstrap_draws: int) -> pd.DataFra
             "test_r2", "runtime_seconds",
         ):
             values = rep_metrics[metric].to_numpy(dtype=float)
-            lower, upper = _bootstrap_interval(
-                values, MASTER_SEED + group_index * 100 + len(metric), bootstrap_draws
-            )
+            lower, upper = _bootstrap_interval(values, MASTER_SEED, bootstrap_draws)
             output_name = "mean_runtime_seconds" if metric == "runtime_seconds" else metric
             row[output_name] = float(values.mean())
             row[f"{output_name}_ci_lower"] = lower
