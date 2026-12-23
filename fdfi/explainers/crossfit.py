@@ -61,11 +61,14 @@ class CrossFitExplainer:
     Notes
     -----
     Original-space results are always pooled over the folds. Latent-space
-    results are kept only when the latent coordinates agree across folds: for
-    :class:`OTExplainer` and :class:`EOTExplainer`, whose coordinates follow
-    from the fold covariance, and for :class:`FlowExplainer` with a shared
-    ``flow_model``. Flows trained on each fold define unrelated latent
-    coordinates, so their results hold no latent-space fields.
+    results are kept only when the folds estimate the same latent coordinates:
+    for :class:`OTExplainer` and :class:`EOTExplainer`, whose coordinates are
+    the symmetric whitening of the fold's mean and covariance (and, with
+    ``auto_epsilon``, use the fold's epsilon), so that they differ across folds
+    only by estimation error, as the fitted predictors do; and for
+    :class:`FlowExplainer` with a shared ``flow_model``. Flows trained on each
+    fold define unrelated latent coordinates, so their results hold no
+    latent-space fields.
 
     Attributes
     ----------

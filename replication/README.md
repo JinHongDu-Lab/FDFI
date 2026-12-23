@@ -93,7 +93,13 @@ replication/
 - `simulation_plot.py`: plotting functions.
 - `results/simulation_benchmark_cpi.csv`, `results/simulation_benchmark_scpi.csv`:
   benchmark summaries over 50 seeds (Figures 1 and B.1), computed with fdfi 0.2.1
-  (FDFI with 0.3.0) by `rerun_parallel.py`.
+  (FDFI with 0.3.0) by `rerun_parallel.py`. Their `mean_runtime_seconds`
+  columns are wall-clock times of worker processes sharing one machine and its
+  GPU, and are not used in the manuscript (Figure 2 comes from the runtime
+  study). The FDFI times, from fdfi 0.3.0, cover flow training and one
+  cross-fitted call that gives both averagings, and are repeated in the cpi
+  and scpi rows; the DFI-OT and DFI-EOT times, from fdfi 0.2.1, cover one
+  averaging each.
 - `results/runtime_results.csv`, `results/runtime_summary.csv`: evaluation
   times over 16 repetitions (Figure 2). The OT, EOT and FDFI times were
   measured with fdfi 0.3.0 on the same machine as the other methods; the times
