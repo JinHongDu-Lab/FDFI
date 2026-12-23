@@ -1,10 +1,10 @@
 # Replication environment for "fdfi: Disentangled Feature Importance in Python"
-# Requires Python 3.10.19 (Python version cannot be pinned in this file).
+# Requires Python 3.13 (3.13.18 was used; the version cannot be pinned in this file).
 # Install with:  pip install -r requirements.txt
 # Equivalent conda environment: environment.yml
 
-# ===== FDFI 0.2.1 (bundled source with get_* result accessors) =====
-./fdfi-0.2.1.tar.gz
+# ===== FDFI 0.3.0 (bundled source) =====
+./fdfi-0.3.0.tar.gz
 
 # ===== FDFI core dependencies =====
 numpy==2.2.6

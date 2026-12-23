@@ -12,7 +12,7 @@ replication/
 ├── requirements.txt
 ├── requirements-lock.txt
 ├── environment.yml
-├── fdfi-0.2.1.tar.gz
+├── fdfi-0.3.0.tar.gz
 ├── case_study/
 │   ├── case_studies.py
 │   ├── data/
@@ -49,9 +49,12 @@ replication/
 
 **Top level**
 
-- `fdfi-0.2.1.tar.gz`: source code of fdfi 0.2.1, the version used for the
-  results in the manuscript, with the `get_*()` result interface used by these
-  scripts. The result accessors do not change the numerical calculations.
+- `fdfi-0.3.0.tar.gz`: source code of fdfi 0.3.0, the version described in
+  the manuscript and used by these scripts. The simulation results in
+  `simulation/results/` were computed with fdfi 0.2.1, except those of FDFI
+  and the times of OT, EOT and FDFI, computed with 0.3.0; version 0.3.0
+  changes the inference interface, not the benchmark calculations, and gives
+  the same numbers.
 - `requirements.txt`: the Python packages and versions used for the reported
   results.
 - `requirements-lock.txt`: the complete list of installed packages, including
@@ -90,23 +93,29 @@ replication/
 - `simulation_plot.py`: plotting functions.
 - `results/simulation_benchmark_cpi.csv`, `results/simulation_benchmark_scpi.csv`:
   benchmark summaries over 50 seeds (Figures 1 and B.1), computed with fdfi 0.2.1
-  by `rerun_parallel.py`.
+  (FDFI with 0.3.0) by `rerun_parallel.py`. Their `mean_runtime_seconds`
+  columns are wall-clock times of worker processes sharing one machine and its
+  GPU, and are not used in the manuscript (Figure 2 comes from the runtime
+  study). The FDFI times, from fdfi 0.3.0, cover flow training and one
+  cross-fitted call that gives both averagings, and are repeated in the cpi
+  and scpi rows; the DFI-OT and DFI-EOT times, from fdfi 0.2.1, cover one
+  averaging each.
 - `results/runtime_results.csv`, `results/runtime_summary.csv`: evaluation
   times over 16 repetitions (Figure 2). The OT, EOT and FDFI times were
-  measured with fdfi 0.2.1 on the same machine as the other methods; the times
+  measured with fdfi 0.3.0 on the same machine as the other methods; the times
   of LOCO, CPI, nLOCO, dLOCO and SHAP, which do not call fdfi, are from the
   earlier run.
 - `figures/`: Figures 1, 2 and B.1 as reported in the manuscript.
 
 ## 2. Installation
 
-The results were obtained with Python 3.10.19. Run the following commands in
+The replication environment uses Python 3.13.18. Run the following commands in
 this folder.
 
-With pip (requires an existing Python 3.10 installation):
+With pip (requires an existing Python 3.13 installation):
 
 ```bash
-python3.10 -m venv .venv            # Windows: py -3.10 -m venv .venv
+python3.13 -m venv .venv            # Windows: py -3.13 -m venv .venv
 source .venv/bin/activate           # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
@@ -119,7 +128,7 @@ conda env create -f environment.yml
 conda activate fdfi-replication
 ```
 
-Both files pin the same package versions. The path `./fdfi-0.2.1.tar.gz` in
+Both files pin the same package versions. The path `./fdfi-0.3.0.tar.gz` in
 `requirements.txt` is relative, so the command must be run in this folder.
 Installing the bundled source archive needs internet access to download its
 build tool (setuptools). To reproduce the Linux environment exactly, install
@@ -128,7 +137,7 @@ build tool (setuptools). To reproduce the Linux environment exactly, install
 Read explainer output with methods such as `results.get_phi_X()` and
 `results.get_se_X()`. For inference, use `ci.get_score()`, `ci.get_ci()`
 (the lower and upper bounds), `ci.get_pvalue()` and `ci.get_ranking()`.
-Both result classes also provide `to_frame()` for a pandas table.
+Both result classes also provide `summary_frame()` for a pandas table.
 
 ## 3. Replication
 
@@ -189,6 +198,15 @@ The commands work as follows.
   are kept per seed count, so a check run does not interfere with a full run.
 - Without a GPU, the flow of FDFI is trained on the CPU, which is much slower.
 
+**Platform.** The simulated covariates are drawn with NumPy's
+`multivariate_normal`, whose draws depend on the linear-algebra library that
+NumPy uses. With the versions in `requirements-lock.txt`, Linux x86-64, the
+platform of the reported results, draws the same covariates, so reruns there
+match the reported results up to the small hardware differences noted above.
+On other platforms, such as macOS on Apple silicon, the same seeds give
+different covariates, and the rerun results agree with the reported ones only
+within Monte Carlo error.
+
 **Approximate running times.** On the machine described above, FDFI flow
 matching used the GPU and the other methods used the CPUs. The running times
 are roughly estimated as follows:
@@ -205,7 +223,9 @@ are roughly estimated as follows:
 `run_benchmark.py --rerun` runs the seeds one after another. On a machine with
 many cores, `rerun_parallel.py` gives the same results in a few hours by
 running the seeds in parallel worker processes, which share one GPU for flow
-training. It was used to compute the results in `results/` with fdfi 0.2.1:
+training. It was used to compute the results in `results/` with fdfi 0.2.1,
+and those of FDFI and the OT, EOT and FDFI times with fdfi 0.3.0
+(`benchmark --families FDFI` and `runtime`, then `merge`):
 
 ```bash
 cd simulation
@@ -218,14 +238,16 @@ python rerun_parallel.py merge      # update results/ and draw Figures 1, 2 and 
 - `--workers` sets the number of worker processes and `--threads` the number
   of CPU threads of each worker. Each worker runs the full design for its share
   of the 50 seeds.
+- `benchmark` runs only the fdfi methods given with `--families`, if any
+  (e.g. `--families FDFI`).
 - `runtime` runs sequentially, as in `run_benchmark.py`, because it records
   wall-clock times. Run it on an otherwise idle machine. It times only OT, EOT
-  and FDFI; the times of the other methods are kept from
-  `results/runtime_results.csv`.
+  and FDFI, or the methods given with `--methods` (e.g. `--methods OT EOT`);
+  the times of the other methods are kept from `results/runtime_results.csv`.
 - `merge` replaces the rows of every method that was rerun in `results/` and
   keeps the other rows.
 - Intermediate results are written to `rerun/parallel/`.
 
 On the machine described above, with 50 workers of 4 threads, the benchmark took
-about 3.5 hours for DFI-OT, DFI-EOT and FDFI and about 45 minutes for LOCO and
-CPI. The runtime step took about 3 hours.
+about 3.5 hours for DFI-OT, DFI-EOT and FDFI (about 1.5 hours for FDFI alone)
+and about 45 minutes for LOCO and CPI. The runtime step took about 3 hours.

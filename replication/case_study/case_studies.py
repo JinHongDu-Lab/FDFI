@@ -19,7 +19,6 @@ import os
 os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
 
 import time
-import warnings
 from pathlib import Path
 
 import platform
@@ -48,8 +47,6 @@ from fdfi.plots import (
     confidence_interval_plot,
     summary_plot,
 )
-
-warnings.filterwarnings("ignore")
 
 # Software versions
 print(f"fdfi {fdfi.__version__}")
@@ -97,10 +94,12 @@ print(f"Data loaded from: {filename}")
 # Preprocessing
 print("Data preparation...")
 
+# The preprocessed predictors stay a data frame with the feature names, so
+# the results carry them and the feature groups are matched by name.
 preprocess = make_pipeline(
     SimpleImputer(strategy="most_frequent"),
     StandardScaler(),
-)
+).set_output(transform="pandas")
 
 X_values = preprocess.fit_transform(X)
 y_values = y.values.astype(float)
@@ -112,7 +111,7 @@ y_values = StandardScaler().fit_transform(
 print("Data preparation finished")
 print(f"Feature matrix shape: {X_values.shape}")
 print(f"y statistics: mean={y_values.mean():.3f}, std={y_values.std():.3f}")
-print(f"Missing values - X: {np.isnan(X_values).sum()}, y: {np.isnan(y_values).sum()}")
+print(f"Missing values - X: {X_values.isna().sum().sum()}, y: {np.isnan(y_values).sum()}")
 
 # Prediction model
 rf = RandomForestRegressor(
@@ -123,7 +122,6 @@ rf = RandomForestRegressor(
     n_jobs=-1,
 )
 rf.fit(X_values, y_values)
-model_fn = lambda X_: rf.predict(X_)
 print(f"RandomForestRegressor fitted on full data")
 print(f"Train R2: {rf.score(X_values, y_values):.3f}")
 
@@ -131,12 +129,11 @@ print(f"Train R2: {rf.score(X_values, y_values):.3f}")
 start_time = time.time()
 
 eot_explainer = EOTExplainer(
-    model=model_fn,
+    model=rf.predict,
     data=X_values,
     nsamples=50,
     epsilon=0.001,
     loss="squared_error",
-    method="cpi",
     n_eta=10,
     sampling_method="resample",
     random_state=0,
@@ -148,7 +145,7 @@ dfi_time = time.time() - start_time
 
 print(f"EOT FDFI completed in {dfi_time:.2f} seconds")
 print(f"DFI scores shape: {eot_results.get_phi_X().shape}")
-print(eot_results.to_frame().head())
+print(eot_results.summary_frame().head())
 
 print("sum phi_X, sum phi_Z:", np.sum(eot_results.get_phi_X()), np.sum(eot_results.get_phi_Z()))
 
@@ -164,44 +161,34 @@ pd.DataFrame({
 }).to_csv(OUT_DIR / "case1_feature_scores.csv", index=False)
 
 # Feature-level inference
-ci_X = eot_explainer.conf_int(target="X")
-ci_Z = eot_explainer.conf_int(target="Z")
+ci_X = eot_results.conf_int(target="X")
+ci_Z = eot_results.conf_int(target="Z")
 
 print("=== X-space feature summary ===")
-eot_explainer.summary(target="X")
+print(ci_X.summary())
 
 print("\n=== Z-space feature summary ===")
-eot_explainer.summary(target="Z")
+print(ci_Z.summary())
 
 # Group-level inference
-group_ci = eot_explainer.conf_int(
+group_ci = eot_results.conf_int(
     target="X",
     groups=df_groups,
     threshold_null=True,
     multitest_method="bonferroni",
 )
 res_df = (
-    group_ci.to_frame()
+    group_ci.summary_frame()
     .reset_index()
     .rename(columns={"estimate": "importance", "pvalue": "p_value",
                      "pvalue_adj": "p_value_adj"})
 )
 res_df.to_csv(OUT_DIR / "case1_group_results_X.csv", index=False)
 
+# The groups are defined on the original predictors; latent coordinates are
+# not paired one to one with predictors, so there is no latent-space version.
 print("=== X-space group summary ===")
-eot_explainer.summary(
-    target="X",
-    groups=df_groups,
-    threshold_null=True,
-    multitest_method="bonferroni",
-)
-print("\n=== Z-space group summary ===")
-eot_explainer.summary(
-    target="Z",
-    groups=df_groups,
-    threshold_null=True,
-    multitest_method="bonferroni",
-)
+print(group_ci.summary())
 
 # Group labels
 group_mapping = pd.DataFrame({
@@ -376,8 +363,8 @@ data.dropna(inplace=True)
 data['NSP'] = data['NSP'].astype(int)
 data['Other'] = (data['NSP'] != 1).astype(int)
 
-X = data[feature_names].values
-y = data['Other'].values
+X = data[feature_names]
+y = data['Other']
 
 print(f'  Cleaned shape : {data.shape}')
 print(f'  Features ({len(feature_names)}): {feature_names}')
@@ -390,21 +377,19 @@ print(
 )
 print('\n  Binary target distribution:')
 print(
-    pd.Series(y)
-    .value_counts()
+    y.value_counts()
     .sort_index()
+    .rename_axis(None)
     .rename({0: 'Normal = 0', 1: 'Other = 1'})
 )
 
 # Figure 3
-fig, ax, feature_names_reordered = correlation_heatmap(
-    X, feature_names, show=False
-)
+fig, ax, feature_names_reordered = correlation_heatmap(X, show=False)
 fig.savefig(FIG_DIR / "fig3_ctg_correlation_heatmap.pdf", bbox_inches="tight")
 plt.close(fig)
 
-# Standardization
-scaler = StandardScaler()
+# Standardization; the data frame keeps the feature names
+scaler = StandardScaler().set_output(transform="pandas")
 X_values = scaler.fit_transform(X)
 y_values = y.astype(int)
 
@@ -443,9 +428,9 @@ def model_wrapper(X):
 explainer = FlowExplainer(
     model_wrapper,
     X_values,
+    model_input='dataframe',
     nsamples=50,
     loss='squared_error',
-    method='cpi',
     random_state=0,
 )
 
@@ -467,27 +452,25 @@ dcor_status = 'PASS' if dcor_val < 0.10 else 'WARN - consider refitting flow'
 print(f'\n  MMD  threshold < 0.05  ->  {mmd_status}')
 print(f'  dCor threshold < 0.10  ->  {dcor_status}')
 
-fig, axes = diagnostics_plot(
-    explainer.diagnostics,
-    feature_names=feature_names,
-    show=False,
-)
+# Latent coordinates are not paired one to one with features, so the
+# heatmap labels them Z0, Z1, ...
+fig, axes = diagnostics_plot(explainer.diagnostics, show=False)
 fig.savefig(FIG_DIR / "fig4_ctg_diagnostics.pdf", bbox_inches="tight")
 plt.close(fig)
 
 # Feature importance
 print(f'Computing FDFI attributions for all {X_values.shape[0]} CTG instances ...')
 print('Full-data binary distribution:')
-print(pd.Series(y_values).value_counts().sort_index().rename({0: 'Normal = 0', 1: 'Other = 1'}))
+print(y_values.value_counts().sort_index().rename_axis(None).rename({0: 'Normal = 0', 1: 'Other = 1'}))
 
 results = explainer(X_values)
 
 print(f"results.get_phi_X().shape: {results.get_phi_X().shape}")
 print(f"results.get_se_X().shape: {results.get_se_X().shape}")
-print(f"explainer.ueifs_X shape: {explainer.ueifs_X.shape}")
+print(f"results.get_ueifs_X().shape: {results.get_ueifs_X().shape}")
 
 # Feature-level inference (Section 5.5)
-ci = explainer.conf_int(
+ci = results.conf_int(
     alternative='greater',
     multitest_method='fdr_bh',
 )
@@ -496,13 +479,13 @@ print('\n' + '=' * 80)
 print('Feature Importance Results (Section 5.5)')
 print('=' * 80)
 print(
-    ci.to_frame(feature_names=feature_names)[
+    ci.summary_frame()[
         ['estimate', 'se', 'ci_lower', 'pvalue_adj', 'reject_null']
     ].round(4).to_string()
 )
 
 importance_df = (
-    ci.to_frame(feature_names=feature_names)
+    ci.summary_frame()
     .reset_index()
     .rename(columns={'estimate': 'phi', 'reject_null': 'reject_fdr'})
     [['feature', 'phi', 'se', 'reject_fdr', 'pvalue_adj', 'ranking']]
@@ -543,9 +526,7 @@ GROUP_COLOUR = {
 }
 
 fig, ax, importance_df = summary_bar(
-    ci.get_score(),
-    ci.get_se(),
-    feature_names,
+    ci,
     group_colors=GROUP_COLOUR,
     max_display=len(feature_names),
     show=False,
@@ -555,28 +536,20 @@ plt.close(fig)
 
 # Group-level inference
 clinical_groups = {
-    'FHR baseline & variability': [
-        feature_names.index(f) for f in ['LB', 'ASTV', 'MSTV', 'ALTV', 'MLTV', 'Variance']
-    ],
-    'Accelerations & decelerations': [
-        feature_names.index(f) for f in ['AC', 'FM', 'UC', 'DL', 'DS', 'DP']
-    ],
-    'Histogram morphology': [
-        feature_names.index(f) for f in ['Width', 'Min', 'Max', 'Nmax', 'Nzeros', 'Tendency']
-    ],
-    'FHR central tendency': [
-        feature_names.index(f) for f in ['Mode', 'Mean', 'Median']
-    ],
+    'FHR baseline & variability': ['LB', 'ASTV', 'MSTV', 'ALTV', 'MLTV', 'Variance'],
+    'Accelerations & decelerations': ['AC', 'FM', 'UC', 'DL', 'DS', 'DP'],
+    'Histogram morphology': ['Width', 'Min', 'Max', 'Nmax', 'Nzeros', 'Tendency'],
+    'FHR central tendency': ['Mode', 'Mean', 'Median'],
 }
 
-clinical_group_ci = explainer.conf_int(
+clinical_group_ci = results.conf_int(
     alternative='greater',
     groups=clinical_groups,
     multitest_method='fdr_bh',
 )
 
 group_ci_df = (
-    clinical_group_ci.to_frame()
+    clinical_group_ci.summary_frame()
     .reset_index()
     .rename(columns={'estimate': 'score', 'reject_null': 'reject_fdr'})
     [['group', 'score', 'se', 'ci_lower', 'pvalue', 'pvalue_adj', 'reject_fdr']]
@@ -588,17 +561,12 @@ print(group_ci_df.to_string())
 group_ci_df.to_csv(OUT_DIR / "case2_group_results.csv", index=False)
 
 # Figure 6
-fig, ax = confidence_interval_plot(
-    ci,
-    feature_names=feature_names,
-    max_display=20,
-    show=False,
-)
+fig, ax = confidence_interval_plot(ci, max_display=20, show=False)
 fig.savefig(FIG_DIR / "fig6_ctg_confidence_intervals.pdf", bbox_inches="tight")
 plt.close(fig)
 
 # Figure 7
-per_sample_phi_X = np.asarray(explainer.ueifs_X)
+per_sample_phi_X = np.asarray(results.get_ueifs_X())
 finite_vals = per_sample_phi_X[np.isfinite(per_sample_phi_X)]
 negative_fraction = float(np.mean(finite_vals < 0)) if finite_vals.size else np.nan
 
@@ -608,9 +576,8 @@ print('percentiles:', np.nanpercentile(per_sample_phi_X, [0, 1, 5, 50, 95, 99, 1
 print('negative fraction:', negative_fraction)
 
 fig, ax = summary_plot(
-    per_sample_phi_X,
+    results,
     features=X_values,
-    feature_names=feature_names,
     max_display=len(feature_names),
     show=False,
 )
@@ -637,7 +604,7 @@ plt.close(fig)
 
 # Sampling methods, on the first 20 observations
 N_DEMO = 20
-X_demo = X_explain[:N_DEMO]
+X_demo = X_explain.iloc[:N_DEMO]
 
 sampling_methods = ['resample', 'permutation', 'normal']
 results_by_method = {}
@@ -651,8 +618,8 @@ for method in sampling_methods:
         model_wrapper,
         X_values,
         nsamples=50,
+        model_input='dataframe',
         loss='squared_error',
-        method='cpi',
         sampling_method=method,
         random_state=0,
     )
