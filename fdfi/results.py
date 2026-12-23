@@ -405,7 +405,8 @@ class ExplanationResults(_ResultBase):
             significant when its interval lies below ``m``. The intervals are
             for ``phi``; compare them with ``m``, not with 0. With the
             relative margin, their half-width uses the standard error of
-            ``phi_u - m``.
+            ``phi_u - m``; with a large ``margin_fraction``, use them only for
+            that comparison.
         verbose : bool, default=False
             Whether to print debug information.
         averaging : {'cpi', 'scpi'}, default='cpi'
@@ -618,7 +619,8 @@ class ConfIntResults(_ResultBase):
     when the object is created and are read-only.
 
     The dictionary ``settings`` holds the settings with a single value:
-    ``explainer``, ``averaging`` ('cpi' or 'scpi'; None for contributions from ``from_contributions``), ``target``, ``alpha``,
+    ``explainer``, ``averaging`` ('cpi' or 'scpi'; None for contributions from
+    ``from_contributions``), ``target``, ``alpha``,
     ``alternative``, ``multitest_method``, ``margin`` (the ``m`` of
     ``H0: phi <= m``), ``margin_method`` (the rule that set it: 'relative',
     'fixed', 'gap' or 'mixture'), ``margin_quantile``, ``margin_fraction``
@@ -691,7 +693,8 @@ class ConfIntResults(_ResultBase):
         return self._data["ranking"]
 
     def get_zscore(self) -> np.ndarray:
-        """Return signed z-statistics."""
+        """Return signed z-statistics; infinite for a unit with zero standard
+        error and an estimate other than the margin."""
         return self._data["zscore"]
 
     def get_pvalue_adj(self) -> Optional[np.ndarray]:
@@ -831,6 +834,10 @@ _LATEX_SPECIAL = {
     "\\": r"\textbackslash{}", "&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#",
     "_": r"\_", "{": r"\{", "}": r"\}", "~": r"\textasciitilde{}",
     "^": r"\textasciicircum{}",
+    # Other glyphs in the default font encoding (OT1).
+    "<": r"\textless{}", ">": r"\textgreater{}", "|": r"\textbar{}",
+    # An option of the preceding line break when they start a row.
+    "[": "{[}", "*": "{*}",
 }
 
 

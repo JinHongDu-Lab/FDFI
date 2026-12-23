@@ -89,6 +89,8 @@ def test_invalid_arguments(data):
         CrossFitExplainer(LinearRegression(), cv=1)
     with pytest.raises(TypeError, match="averaging"):
         CrossFitExplainer(LinearRegression(), method="scpi")
+    with pytest.raises(TypeError, match="averaging is not an argument"):
+        CrossFitExplainer(LinearRegression(), averaging="scpi")
     with pytest.raises(TypeError, match="data is not an argument"):
         CrossFitExplainer(LinearRegression(), data=X)
     cfe = CrossFitExplainer(LinearRegression(), cv=ShuffleSplit(3, random_state=0))
@@ -196,3 +198,20 @@ def test_top_level_explainers():
     for name in ("OTExplainer", "EOTExplainer", "FlowExplainer", "CrossFitExplainer"):
         assert getattr(fdfi, name) is getattr(explainers, name)
         assert name in fdfi.__all__
+
+
+@pytest.mark.parametrize("explainer_class", [OTExplainer, EOTExplainer])
+def test_warns_when_a_training_fold_has_too_few_rows(explainer_class):
+    X = np.random.default_rng(0).normal(size=(12, 6))
+    cfe = CrossFitExplainer(
+        LinearRegression(), explainer_class, cv=2, nsamples=2, compute_diagnostics=False
+    )
+    with pytest.warns(UserWarning, match="6 rows for 6 features"):
+        cfe(X, X[:, 0])
+
+
+def test_multiclass_response_is_refused_when_folds_hold_two_classes(data):
+    X, _ = data
+    y = np.repeat([0, 1, 2], 30)
+    with pytest.raises(TypeError, match="y has 3 classes"):
+        CrossFitExplainer(LogisticRegression(), cv=KFold(3))(X, y)

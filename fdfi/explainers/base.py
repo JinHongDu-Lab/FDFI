@@ -15,6 +15,20 @@ from ..losses import brier, log_loss, resolve_loss, squared_error, zero_one
 from ..results import AVERAGINGS, ExplanationResults, contribution_fields
 
 
+def _refuse_averaging(kwargs):
+    """Refuse a choice of averaging, which would otherwise be ignored."""
+    for key, reason in (
+        ("method", "was removed"),
+        ("averaging", "is not an argument of the explainers"),
+    ):
+        if key in kwargs:
+            raise TypeError(
+                f"{key} {reason}: every explainer computes both averagings, "
+                "CPI and SCPI; choose one with results.conf_int(averaging=...) "
+                "and the getters' averaging argument."
+            )
+
+
 class Explainer:
     """
     Base class for DFI explainers.
@@ -74,8 +88,6 @@ class Explainer:
     >>> # explanations = explainer(X_test)
     """
     
-    _accept_estimator = False
-    
     def __init__(
         self,
         model: Callable[[np.ndarray], np.ndarray],
@@ -83,25 +95,13 @@ class Explainer:
         **kwargs: Any
     ):
         """Initialize the Explainer."""
-        self._is_estimator = self._accept_estimator and all(
-            callable(getattr(model, attr, None)) for attr in ("fit", "predict")
-        )
-        if not callable(model) and not self._is_estimator:
-            hint = (
-                " or an estimator with fit and predict"
-                if self._accept_estimator
-                else ""
-            )
-            raise TypeError(f"model must be callable{hint}, got {type(model).__name__}")
-        if "method" in kwargs:
-            raise TypeError(
-                "method was removed: every explainer computes both averagings, "
-                "CPI and SCPI; choose one with results.conf_int(averaging=...) "
-                "and the getters' averaging argument."
-            )
+        if not callable(model):
+            raise TypeError(f"model must be callable, got {type(model).__name__}")
+        _refuse_averaging(kwargs)
         self.model = model
         self.model_input = kwargs.get("model_input", "auto")
         check.choice(self.model_input, "model_input", ("auto", "array", "dataframe"))
+        self.data = self.feature_names = None
         self._set_data(data)
         # Labels of the latent coordinates; Z0, Z1, ... unless given. Latent
         # coordinates are not paired one to one with features.
@@ -166,7 +166,9 @@ class Explainer:
     # Background schema, evaluation and model predictions
     # ------------------------------------------------------------------
     def _set_data(self, data):
-        """Capture the schema once, independently of any subsequent evaluation."""
+        """Capture the schema and a copy of the background, independently of any
+        subsequent evaluation. New data for the same explainer must have the same
+        features, since the model does; without names they keep the known ones."""
         owner = getattr(self.model, "__self__", None)
         fitted = getattr(owner, "feature_names_in_", None)
         names = check.columns(data, "data")
@@ -176,6 +178,10 @@ class Explainer:
             width = len(fitted)
             if names is None:
                 names = tuple(fitted)
+        if self.data is not None:
+            check.check_columns(names, self.feature_names, "data")
+            names = names or self.feature_names
+            width = self.data.shape[1]
         self._named_input = self.model_input == "dataframe" or (
             self.model_input == "auto" and fitted is not None
         )
@@ -183,11 +189,12 @@ class Explainer:
             raise ValueError(
                 "model_input='dataframe' requires named background columns"
             )
-        self.data = None if data is None else check.matrix(data, "data", width=width)
-        if hasattr(data, "columns"):
-            # A frame can share its buffers with np.asarray. A fitted reference
-            # must not change when a caller edits the original frame in place.
-            self.data = self.data.copy()
+        if data is not None:
+            # The checked matrix can share its memory with the caller's array or
+            # frame, whose later edits must not change the background. An array
+            # keeps its memory layout, so that results do not depend on the copy.
+            order = "C" if hasattr(data, "columns") else "K"
+            self.data = check.matrix(data, "data", width=width).copy(order=order)
         self.feature_names = names
 
     def _evaluation(self, X, y):
@@ -215,9 +222,9 @@ class Explainer:
                 f"model must return one scalar prediction per row, expected "
                 f"({len(X)},) or ({len(X)}, 1), got {pred.shape}"
             )
-        if self._binary and ((pred < 0) | (pred > 1)).any():
-            raise ValueError(
-                "model predictions must be probabilities in [0, 1] for this loss"
+        if self._binary:
+            pred = check.probabilities(
+                pred, "model predictions must be probabilities in [0, 1] for this loss"
             )
         return pred
 
@@ -268,10 +275,18 @@ class Explainer:
         shape (n, d), computed from the same counterfactual draws."""
         raise NotImplementedError
 
-    def _explain(self, X: np.ndarray, y: Optional[np.ndarray]) -> ExplanationResults:
+    def _explain(
+        self, X: np.ndarray, y: Optional[np.ndarray], kwargs: Dict[str, Any]
+    ) -> ExplanationResults:
         """Shared ``__call__``: aggregate the per-sample UEIFs of ``X``."""
+        _refuse_averaging(kwargs)
         index = X.index if hasattr(X, "columns") else None
         X, y, names = self._evaluation(X, y)
+        if getattr(self, "sampling_method", None) == "permutation" and len(X) < 2:
+            raise ValueError(
+                "sampling_method='permutation' permutes the explained rows, so "
+                "it needs at least 2 of them"
+            )
         ueifs = self._ueifs(X, y)
         n = X.shape[0]
         self._last_n = n
@@ -432,7 +447,8 @@ class Explainer:
                     f"loss must return per-sample values of shape {pred.shape}, "
                     f"got {values.shape}"
                 )
-            return values
+            # Boolean and unsigned losses cannot be subtracted as they are.
+            return values if values.dtype.kind == "f" else values.astype(float)
 
         check.choice(averaging, "averaging", AVERAGINGS)
         squared = self._loss in (squared_error, brier)
@@ -551,6 +567,9 @@ class Explainer:
         # Neither diagnostic pairs rows: dCor uses Z alone, and the MMD compares
         # the distribution of X_orig with that of the decoded Z, so X_orig may
         # be a subset of a different size; only the widths must agree.
+        check.check_columns(
+            check.columns(X_orig, "X_orig"), self.feature_names, "X_orig"
+        )
         X_arr = check.matrix(X_orig, "X_orig")
         Z_arr = check.matrix(Z_full, "Z_full", width=X_arr.shape[1])
         n = max(len(X_arr), len(Z_arr))

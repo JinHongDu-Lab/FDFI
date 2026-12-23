@@ -47,9 +47,11 @@ class FlowExplainer(Explainer):
     sampling_method : str, default='resample'
         Method for generating counterfactual Z values:
         - 'resample': Sample from encoded background data
-        - 'permutation': Permute within test set
+        - 'permutation': Permute within test set (at least 2 rows)
         - 'normal': Sample from standard normal
-        - 'condperm': Conditional permutation (regress Z_j | Z_{-j})
+        - 'condperm': Conditional permutation (regress Z_j | Z_{-j} over the
+          test set, which needs more rows than features with the default
+          permuter)
     permuter : object, optional
         Regressor for conditional permutation method. Defaults to LinearRegression.
     random_state : int, optional
@@ -212,7 +214,8 @@ class FlowExplainer(Explainer):
         Parameters
         ----------
         X : numpy.ndarray or pandas.DataFrame, optional
-            Data to fit on. If None, uses self.data.
+            Data to fit on, with the features of the background data if the
+            explainer has any. If None, uses self.data.
         num_steps : int, default=5000
             Number of training steps.
         verbose : bool or str, optional
@@ -258,7 +261,9 @@ class FlowExplainer(Explainer):
             np.random.seed(int(self.flow_training_seed))
         
         d = self.data.shape[1]
-        self.flow_model = FlowMatchingModel(
+        # Kept only once trained: a failed or interrupted training leaves the
+        # explainer with its previous flow, if any.
+        flow_model = FlowMatchingModel(
             X=self.data,
             dim=d,
             device=self.kwargs.get("device"),
@@ -273,8 +278,9 @@ class FlowExplainer(Explainer):
         if _verbose is True or _verbose == 'all' or _verbose == 'final':
             self._log("Training flow model...", level="info")
         _dequantize_noise = kwargs.pop("dequantize_noise", self.kwargs.get("dequantize_noise", 0.0))
-        self.flow_model.fit(num_steps=num_steps, verbose=_verbose,
-                            dequantize_noise=_dequantize_noise, **kwargs)
+        flow_model.fit(num_steps=num_steps, verbose=_verbose,
+                       dequantize_noise=_dequantize_noise, **kwargs)
+        self.flow_model = flow_model
         
         # Encode background data
         self._encode_background()
@@ -588,6 +594,18 @@ class FlowExplainer(Explainer):
         :meth:`Explainer._ueifs`)."""
         if self.sampling_method == "condperm" and X.shape[1] < 2:
             raise ValueError("sampling_method='condperm' requires at least 2 features")
+        if self.sampling_method == "condperm" and len(X) <= X.shape[1]:
+            from sklearn.linear_model import LinearRegression
+
+            # The regression with intercept then fits every row exactly, so the
+            # counterfactuals equal the rows and every score is zero.
+            if len(X) < 2 or type(self.permuter) is LinearRegression:
+                raise ValueError(
+                    "sampling_method='condperm' regresses each latent coordinate "
+                    "on the others over the explained rows, so it needs more rows "
+                    f"than features, got {len(X)} rows for {X.shape[1]} features; "
+                    "explain more rows or pass a regularized permuter"
+                )
         if self.sampling_method == "resample" and self.Z_full is None:
             self._encode_background()
         Z = self._encode_to_Z(X)
@@ -644,4 +662,4 @@ class FlowExplainer(Explainer):
             Result with ``get_*()`` accessors, ``summary_frame()`` and
             ``conf_int()``, holding both averagings (see the class docstring).
         """
-        return self._explain(X, y)
+        return self._explain(X, y, kwargs)

@@ -246,7 +246,9 @@ python rerun_parallel.py merge      # update results/ and draw Figures 1, 2 and 
   the times of the other methods are kept from `results/runtime_results.csv`.
 - `merge` replaces the rows of every method that was rerun in `results/` and
   keeps the other rows.
-- Intermediate results are written to `rerun/parallel/`.
+- Intermediate results are written to `rerun/parallel/`, which holds one
+  selection of `--families` and one of `--methods`. Before running another
+  selection, run `merge` and move that folder away.
 
 On the machine described above, with 50 workers of 4 threads, the benchmark took
 about 3.5 hours for DFI-OT, DFI-EOT and FDFI (about 1.5 hours for FDFI alone)

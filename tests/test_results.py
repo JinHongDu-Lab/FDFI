@@ -305,6 +305,9 @@ class TestSummaryOutput:
         assert "a\\_b" in latex and "$\\infty$" in latex
         from fdfi.results import _latex_escape
         assert _latex_escape("a\\b{c}~") == r"a\textbackslash{}b\{c\}\textasciitilde{}"
+        assert _latex_escape("[0, 1)|<2>*") == (
+            r"{[}0, 1)\textbar{}\textless{}2\textgreater{}{*}")
+        assert "phi <= m" not in results.conf_int().summary().as_latex()
         html = s.as_html()
         assert "<table>" in html and s._repr_html_() == html
 

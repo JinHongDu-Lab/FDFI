@@ -99,8 +99,8 @@ def log_loss(y_true: np.ndarray, y_pred: np.ndarray, eps: float = 1e-12) -> np.n
     if eps >= 0.5:
         raise ValueError("eps must be smaller than 0.5")
     y, p = _inputs(y_true, y_pred)
-    if ((y < 0) | (y > 1) | (p < 0) | (p > 1)).any():
-        raise ValueError("log_loss requires y_true and y_pred in [0, 1]")
+    message = "log_loss requires y_true and y_pred in [0, 1]"
+    y, p = check.probabilities(y, message), check.probabilities(p, message)
     p = np.clip(p, eps, 1.0 - eps)
     return -(y * np.log(p) + (1.0 - y) * np.log(1.0 - p))
 
@@ -113,9 +113,8 @@ def brier(y_true: np.ndarray, y_pred: np.ndarray) -> np.ndarray:
     label-free divergence. Explainers check observed labels separately.
     """
     y, p = _inputs(y_true, y_pred)
-    for name, values in (("y_true", y), ("y_pred", p)):
-        if ((values < 0) | (values > 1)).any():
-            raise ValueError(f"brier requires {name} in [0, 1]")
+    y = check.probabilities(y, "brier requires y_true in [0, 1]")
+    p = check.probabilities(p, "brier requires y_pred in [0, 1]")
     return _residual(y, p) ** 2
 
 

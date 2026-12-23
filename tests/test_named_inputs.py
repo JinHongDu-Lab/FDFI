@@ -459,3 +459,95 @@ def test_force_plot_selects_a_row():
         plots.force_plot(0.0, values.iloc[0], row=0, show=False)
     with pytest.raises(ValueError, match="row selects"):
         plots.waterfall_plot(values.iloc[0], row=0, show=False)
+
+
+@pytest.mark.parametrize("as_frame", [False, True])
+def test_background_is_a_copy(data, as_frame):
+    X, _ = data
+    background = X.copy() if as_frame else X.to_numpy(copy=True)
+    explainer = OTExplainer(predict, background, compute_diagnostics=False)
+    background *= 10
+    np.testing.assert_array_equal(explainer.data, X.to_numpy())
+
+
+def test_refit_flow_keeps_the_features(data):
+    pytest.importorskip("torchdiffeq")
+    X, _ = data
+    explainer = FlowExplainer(
+        predict, X, fit_flow=False, compute_diagnostics=False, nsamples=2,
+        device="cpu", verbose=False, latent_names=["u", "v", "w"],
+    )
+    explainer.fit_flow(X.to_numpy(), num_steps=1)
+    assert explainer.feature_names == tuple(X)
+    with pytest.raises(ValueError, match="names and order"):
+        explainer(X.iloc[:, ::-1])
+    flow = explainer.flow_model
+    with pytest.raises(ValueError, match="names and order"):
+        explainer.fit_flow(X.iloc[:, ::-1], num_steps=1)
+    with pytest.raises(ValueError, match="3 features"):
+        explainer.fit_flow(X.to_numpy()[:, :2], num_steps=1)
+    # A refused refit leaves the explainer as it was.
+    assert explainer.flow_model is flow and explainer.data.shape == X.shape
+
+
+def test_missing_label_among_strings():
+    from fdfi.inference import normalize_groups
+
+    for missing in (np.nan, None, pd.NA):
+        with pytest.raises(ValueError, match="missing labels"):
+            normalize_groups(["a", "a", missing, "b"], 4)
+
+
+def test_diagnose_checks_columns(data):
+    X, _ = data
+    explainer = OTExplainer(predict, X)
+    expected = explainer.diagnose(X_orig=X)["distribution_fidelity_mmd"]
+    assert explainer.diagnostics["distribution_fidelity_mmd"] == expected
+    with pytest.raises(ValueError, match="X_orig columns must match"):
+        explainer.diagnose(X_orig=X.iloc[:, ::-1])
+
+
+@pytest.mark.parametrize("cls", [OTExplainer, EOTExplainer])
+def test_permutation_needs_two_rows(data, cls):
+    X, _ = data
+    explainer = cls(predict, X, nsamples=2, sampling_method="permutation")
+    with pytest.raises(ValueError, match="at least 2"):
+        explainer(X.iloc[:1])
+    assert explainer(X.iloc[:2]).get_ueifs_X().shape == (2, 3)
+
+
+def test_condperm_needs_more_rows_than_features(data):
+    pytest.importorskip("torchdiffeq")
+    from sklearn.linear_model import Ridge
+
+    X, _ = data
+    kw = dict(num_steps=1, nsamples=2, sampling_method="condperm", device="cpu",
+              compute_diagnostics=False, verbose=False)
+    explainer = FlowExplainer(predict, X, **kw)
+    with pytest.raises(ValueError, match="3 rows for 3 features"):
+        explainer(X.iloc[:3])
+    assert np.abs(explainer(X.iloc[:4]).get_ueifs_Z()).sum() > 0
+    ridge = FlowExplainer(predict, X, flow_model=explainer.flow_model,
+                          permuter=Ridge(), **kw)
+    assert np.abs(ridge(X.iloc[:3]).get_ueifs_Z()).sum() > 0
+    with pytest.raises(ValueError, match="1 rows for 3 features"):
+        ridge(X.iloc[:1])
+
+
+def test_failed_flow_training_leaves_no_untrained_flow(data):
+    pytest.importorskip("torchdiffeq")
+    X, _ = data
+    explainer = FlowExplainer(
+        predict, X, fit_flow=False, compute_diagnostics=False, nsamples=2,
+        device="cpu", verbose=False,
+    )
+    with pytest.raises(ValueError, match="batch_size"):
+        explainer.fit_flow(num_steps=1, batch_size=0)
+    assert explainer.flow_model is None and "not fitted" in repr(explainer)
+    with pytest.raises(ValueError, match="fit_flow"):
+        explainer(X)
+    explainer.fit_flow(num_steps=1)
+    trained = explainer.flow_model
+    with pytest.raises(ValueError, match="batch_size"):
+        explainer.fit_flow(num_steps=1, batch_size=0)
+    assert explainer.flow_model is trained

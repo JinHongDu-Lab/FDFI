@@ -179,15 +179,16 @@ For squared loss and the same finite draws,
 the two population targets agree under exact disentanglement and Bayes-optimal
 prediction as the number of resamples tends to infinity.
 
-The ``method`` argument (``'cpi'`` or ``'scpi'``) is available on ``OTExplainer``,
-``EOTExplainer``, and ``FlowExplainer``.
+``OTExplainer``, ``EOTExplainer`` and ``FlowExplainer`` compute both in every
+call. Choose one with the ``averaging`` argument (``'cpi'``, the default, or
+``'scpi'``) of ``results.conf_int()`` and of the getters.
 
 **Choosing a loss:**
 
 The importance score is defined through a loss ``L(y_true, y_pred)``. By default
 this is the squared error, so the score is the classic difference of L2
-residuals. The ``loss`` argument (orthogonal to ``method``) selects another
-loss:
+residuals. The ``loss`` argument of the explainers selects another loss, for
+both averagings:
 
 - **Regression:** ``'squared_error'`` (``'l2'``/``'mse'``), ``'absolute_error'``
   (``'l1'``/``'mae'``), ``'huber'``, ``'pinball'`` (``'quantile'``).
@@ -253,7 +254,11 @@ transformation and the resampling pool on the training rows of each fold and
 explains the held-out rows; see :ref:`the cross-fitting section
 <cross-fitting>` of :doc:`statistical_inference`. This takes K times as long
 as a single explainer (K flow trainings for ``FlowExplainer``, unless a flow
-trained on an auxiliary sample is passed as ``flow_model``).
+trained on an auxiliary sample is passed as ``flow_model``). With
+``OTExplainer`` and ``EOTExplainer``, every fold needs more training rows than
+features, preferably several times as many, since the whitening is fitted on
+the training rows only; otherwise a warning says that the scores are not
+meaningful.
 
 Hyperparameter Guidelines
 -------------------------
@@ -273,7 +278,7 @@ sampling_method
 How to generate counterfactual feature values:
 
 - ``"resample"``: Sample from background data (default, preserves marginal)
-- ``"permutation"``: Permute within test set (no new values)
+- ``"permutation"``: Permute within test set (no new values; at least 2 rows)
 - ``"normal"``: Sample from standard normal (strong Gaussian assumption)
 
 epsilon (EOTExplainer)

@@ -95,7 +95,11 @@ The intervals are for ``phi_j`` itself (with the relative margin, their
 half-width uses the standard error of ``phi_j - m``): a unit is significant
 when its interval lies above ``m`` (below ``m`` for ``alternative='less'``),
 not above 0. The table from ``ci.summary()`` states ``H0``, the value of ``m``
-and the rule that set it, and gives the z-statistic ``(phi_j - m) / se``. The
+and the rule that set it, and gives the z-statistic ``(phi_j - m) / se``. With
+the relative margin, the interval of a feature that dominates the total is
+narrower than one from the standard error of ``phi_j``, by about the fraction
+``c``. This is negligible at the default 0.01; with a large ``margin_fraction``,
+use the intervals only to compare ``phi_j`` with ``m``. The
 data frame from ``ci.summary_frame()`` holds the same results; there, read
 ``m`` from ``ci.settings["margin"]``.
 

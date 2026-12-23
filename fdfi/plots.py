@@ -9,6 +9,7 @@ diagnostics, and feature-correlation structure.
 from __future__ import annotations
 
 import warnings
+from numbers import Real
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import matplotlib.pyplot as plt
@@ -36,6 +37,17 @@ __all__ = [
 ]
 
 
+def _is_default(labels) -> bool:
+    """Whether ``labels`` are the ``0..n-1`` that pandas gives unlabelled data."""
+    return list(labels) == list(range(len(labels)))
+
+
+def _comparable(a, b) -> bool:
+    """Whether two label vectors must agree. Default labels name nothing, so
+    they are compared only with the same labels, possibly in another order."""
+    return set(a) == set(b) or not (_is_default(a) or _is_default(b))
+
+
 def _plot_labels(values, features, explicit):
     """Resolve display labels without relabelling a misordered feature matrix."""
 
@@ -49,9 +61,14 @@ def _plot_labels(values, features, explicit):
         return check.columns(arg)
 
     names, other = labels(values), labels(features)
-    check.check_columns(other, names, "features")
+    if names and other:
+        if _comparable(names, other):
+            check.check_columns(other, names, "features")
+        elif _is_default(names):
+            names = other
     if hasattr(values, "columns") and hasattr(features, "columns"):
-        check.check_index(values, features, "features")
+        if _comparable(values.index, features.index):
+            check.check_index(values, features, "features")
     return explicit if explicit is not None else names or other
 
 
@@ -74,6 +91,11 @@ def _contributions(values, features, names):
 
 def _as_1d(values: ArrayLike, name: str, *, finite=False) -> np.ndarray:
     """Return a 1D float array; NaN and infinite values are kept unless ``finite``."""
+    if getattr(values, "dtype", None) == object and np.ndim(values) == 1:
+        # One row of a frame whose columns have different numeric types.
+        row = [np.nan if check._missing_label(v) else v for v in values]
+        if all(isinstance(v, (Real, np.bool_)) for v in row):
+            values = np.array(row, dtype=float)
     arr = check.numeric(values, name, finite=finite).astype(float, copy=False)
     if arr.ndim != 1 or not arr.size:
         raise ValueError(f"{name} must be 1-dimensional; got shape {arr.shape}")
@@ -568,10 +590,8 @@ def _select_row(values, shap_values, features, row):
     for source in (shap_values, features):
         if isinstance(source, ExplanationResults):
             index = source.evaluation_index
-        elif hasattr(source, "columns"):
+        elif hasattr(source, "columns") and (index is None or _is_default(index)):
             index = source.index
-        if index is not None:
-            break
     row = _resolve_row(row, len(values), index)
     # A Series selected with frame.iloc[row] carries the original row label.
     if (
@@ -588,7 +608,7 @@ def _select_row(values, shap_values, features, row):
     if features is not None and np.ndim(features) == 2:
         if np.shape(features) != values.shape:
             raise ValueError("features must match the contribution matrix shape")
-        features = np.asarray(features)[row]
+        features = check.numeric(features, "features", finite=False)[row]
     return values[row], features
 
 

@@ -2,12 +2,15 @@
 
 import warnings
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 from scipy.stats import norm
 
 from fdfi.explainers import OTExplainer
 from fdfi.inference import wald_inference
+from fdfi.plots import confidence_interval_plot
+from fdfi.results import ExplanationResults
 from ._helpers import conf_int
 
 
@@ -269,3 +272,23 @@ def test_cross_fitted_inference_from_one_explainer_per_fold():
     np.testing.assert_allclose(
         conf_int(ueifs, n_folds=K).get_se(),
         conf_int(ueifs).get_se() * np.sqrt(K / (K - 1)))
+
+
+def test_zero_standard_error_gives_infinite_z():
+    noise = np.random.default_rng(0).normal(size=200)
+    ueifs = np.column_stack([
+        np.full(200, 2.0), 0.5 + noise, np.zeros(200), np.full(200, 0.125),
+    ])
+    ci = ExplanationResults.from_contributions(ueifs).conf_int(
+        margin_method="fixed", margin=0.125, var_floor_method="none",
+        multitest_method="fdr_bh",
+    )
+    z = ci.get_zscore()
+    assert z[0] == np.inf and z[2] == -np.inf and z[3] == 0
+    assert ci.get_pvalue()[0] == 0 and ci.get_pvalue()[2] == 1
+    assert ci.get_ranking().tolist() == [1, 2, 4, 3]
+    summary = ci.summary()
+    assert "inf" in summary.as_text() and "-inf" in summary.as_html()
+    assert r"$\infty$" in summary.as_latex()
+    fig, _ = confidence_interval_plot(ci, show=False)
+    plt.close(fig)

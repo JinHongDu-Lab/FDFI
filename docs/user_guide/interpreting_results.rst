@@ -182,10 +182,10 @@ The settings with a single value are in the dictionary ``ci.settings``:
      - Description
    * - ``"explainer"``
      - ``str``
-     - Class name of the explainer.
-   * - ``"method"``
+     - Class name of the explainer; None for ``from_contributions()``.
+   * - ``"averaging"``
      - ``str``
-     - Importance method: ``'cpi'`` or ``'scpi'``.
+     - ``'cpi'`` or ``'scpi'``; None for ``from_contributions()``.
    * - ``"target"``
      - ``str``
      - ``'X'`` or ``'Z'``.

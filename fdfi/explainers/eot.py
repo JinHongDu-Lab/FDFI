@@ -222,7 +222,7 @@ class EOTExplainer(Explainer):
             Z-space, with ``get_*()`` accessors, ``summary_frame()`` and
             ``conf_int()``.
         """
-        return self._explain(X, y)
+        return self._explain(X, y, kwargs)
 
     def _ueifs(
         self, X: np.ndarray, y: Optional[np.ndarray] = None

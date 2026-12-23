@@ -1004,6 +1004,11 @@ class TestArbitraryLossOT:
         X, y, model = _linear_regression_dgp()
         with pytest.raises(TypeError, match="method was removed"):
             OTExplainer(model, X, nsamples=10, random_state=0, method="bogus")
+        with pytest.raises(TypeError, match="averaging is not an argument"):
+            OTExplainer(model, X, averaging="scpi")
+        explainer = OTExplainer(model, X, nsamples=2)
+        with pytest.raises(TypeError, match="averaging is not an argument"):
+            explainer(X, averaging="scpi")
 
     def test_custom_callable_loss(self):
         X, y, model = _linear_regression_dgp(seed=3)

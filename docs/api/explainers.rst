@@ -115,9 +115,9 @@ Loss Functions
 --------------
 
 The importance score is defined through a per-sample loss ``L(y_true, y_pred)``.
-All working explainers accept a ``loss`` argument (default: squared error) and a
-``method`` argument (``'cpi'`` or ``'scpi'``) selecting the resampling
-functional defined below.
+All working explainers accept a ``loss`` argument (default: squared error). They
+compute both resampling functionals defined below, CPI and SCPI; choose one with
+the ``averaging`` argument of ``results.conf_int()`` and of the getters.
 
 - **Regression losses:** ``'squared_error'`` (``'l2'``/``'mse'``),
   ``'absolute_error'`` (``'l1'``/``'mae'``), ``'huber'``, ``'pinball'``.

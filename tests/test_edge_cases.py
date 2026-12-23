@@ -200,3 +200,51 @@ def test_diagnose_on_a_subset_of_another_size():
     assert np.isfinite(diag["distribution_fidelity_mmd"])
     with pytest.raises(ValueError):
         explainer.diagnose(X_orig=X[:40, :2])
+
+
+def test_plots_accept_unlabelled_pandas_contributions(frame):
+    values = np.random.default_rng(0).normal(size=frame.shape)
+    unlabelled = pd.DataFrame(values)
+    fig, ax = plots.summary_plot(unlabelled, features=frame, show=False)
+    assert {t.get_text() for t in ax.get_yticklabels()} == set(frame)
+    plt.close(fig)
+    fig, _ = plots.waterfall_plot(
+        pd.Series(values[2]), features=frame.iloc[2], show=False
+    )
+    plt.close(fig)
+    named = frame.set_axis([f"r{i}" for i in range(len(frame))], axis=0)
+    fig, _ = plots.waterfall_plot(unlabelled, features=named, row="r2", show=False)
+    plt.close(fig)
+    # Integer names in another order are names, not default labels.
+    with pytest.raises(ValueError, match="names and order"):
+        plots.summary_plot(unlabelled, features=frame.set_axis([2, 1, 0], axis=1), show=False)
+    with pytest.raises(ValueError, match="same order"):
+        plots.summary_plot(
+            unlabelled, features=frame.set_axis(range(19, -1, -1), axis=0), show=False
+        )
+
+
+@pytest.mark.parametrize("nullable", [False, True])
+def test_row_plots_accept_mixed_numeric_columns(nullable):
+    X = pd.DataFrame({
+        "size": [0.5, 1.5, 2.5], "smoker": [True, False, True], "count": [3, 1, 2]
+    })
+    if nullable:
+        X = X.astype({"smoker": "boolean", "count": "Int64"})
+        X.loc[0, "count"] = pd.NA
+    values = np.arange(9.0).reshape(3, 3)
+    results = ExplanationResults.from_contributions(values, feature_names=list(X))
+    for call in (
+        lambda: plots.waterfall_plot(results, X, row=0, show=False),
+        lambda: plots.waterfall_plot(values[0], X.iloc[0], show=False),
+        lambda: plots.force_plot(0.0, results, X, row=0, show=False),
+        lambda: plots.force_plot(0.0, values[0], X.iloc[0], show=False),
+    ):
+        fig, ax = call()
+        text = " ".join(t.get_text() for t in fig.findobj(plt.Text))
+        assert "smoker" in text
+        plt.close(fig)
+    with pytest.raises(ValueError, match="features must contain real numeric"):
+        plots.waterfall_plot(
+            values[0], pd.Series([0.5, "yes", 3], index=X.columns), show=False
+        )

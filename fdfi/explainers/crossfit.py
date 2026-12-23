@@ -4,6 +4,7 @@ fitted on the training rows of each fold, and importance is evaluated on the
 held-out rows.
 """
 
+import warnings
 from typing import Any, Optional, Sequence, Union
 
 import numpy as np
@@ -70,6 +71,12 @@ class CrossFitExplainer:
     fold define unrelated latent coordinates, so their results hold no
     latent-space fields.
 
+    The whitening of :class:`OTExplainer` and :class:`EOTExplainer` needs more
+    training rows than features in every fold, preferably several times as
+    many. Otherwise the training rows do not span the feature space, the
+    held-out rows are scaled up in the missing directions, and the scores have
+    no meaning; a warning says so.
+
     Attributes
     ----------
     fold_explainers_ : list of Explainer
@@ -121,13 +128,15 @@ class CrossFitExplainer:
             for seed in random_state:
                 check.integer(seed, "each seed of random_state", 0)
             random_state = [int(seed) for seed in random_state]
-        for key in ("model", "data", "random_state", "method"):
+        for key in ("model", "data", "random_state", "method", "averaging"):
             if key in explainer_kwargs:
                 raise TypeError(
                     f"{key} is not an argument of CrossFitExplainer's fold explainers"
                     + (
                         "; both averagings are computed, choose one with "
-                        "results.conf_int(averaging=...)" if key == "method" else ""
+                        "results.conf_int(averaging=...)"
+                        if key in ("method", "averaging")
+                        else ""
                     )
                 )
         self.estimator = estimator
@@ -197,6 +206,12 @@ class CrossFitExplainer:
         response = check.response(y, X, n, self._binary and not classifier)
         if response is None:
             raise ValueError("y is required: it is used to fit the estimator")
+        # Checked on all rows: a training fold can hold two of several classes.
+        if classifier and len(np.unique(response)) != 2:
+            raise TypeError(
+                "CrossFitExplainer needs a binary classifier, but y has "
+                f"{len(np.unique(response))} classes"
+            )
         if cv_groups is not None and np.shape(cv_groups) != (n,):
             raise ValueError("cv_groups must have one entry per row of X")
         rows = (lambda idx: X.iloc[idx]) if named else (lambda idx: values[idx])
@@ -214,6 +229,16 @@ class CrossFitExplainer:
                 "CrossFitExplainer needs at least two folds whose test sets "
                 "partition the rows (each row held out once), as in KFold, "
                 "StratifiedKFold or GroupKFold"
+            )
+
+        smallest, d = min(len(train) for train, _ in folds), values.shape[1]
+        if smallest <= d and not issubclass(self.explainer_class, FlowExplainer):
+            warnings.warn(
+                f"A training fold has {smallest} rows for {d} features. The "
+                "whitening is fitted on the training rows only, so the scores "
+                "of the held-out rows are not meaningful; use more rows, more "
+                "folds or fewer features.",
+                stacklevel=2,
             )
 
         kwargs = dict(self.explainer_kwargs)

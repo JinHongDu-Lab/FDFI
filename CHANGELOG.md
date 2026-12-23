@@ -25,7 +25,8 @@
   values of each averaging equal those of 0.2.1 with ``method='cpi'`` or
   ``method='scpi'``. **Breaking:** the constructor argument ``method`` was
   removed (passing it raises ``TypeError``); replace ``method='scpi'`` with
-  ``averaging='scpi'`` in the getters and ``conf_int()``.
+  ``averaging='scpi'`` in the getters and ``conf_int()``. The explainers and
+  their calls refuse ``averaging``, which they would otherwise ignore.
 - **``ConfIntResults`` holds all inference results**: one value per feature or
   group is read with the ``get_*()`` methods, and the settings with a single
   value are in the dictionary ``ci.settings`` (``explainer``, ``averaging``,
@@ -119,7 +120,8 @@
   ``predict_proba(X)[:, 1]``, compared by the loss with the indicator of
   its second class (any numeric label coding). Latent-space results are kept only when the
   latent coordinates agree across folds (OT, EOT, or Flow with a shared
-  ``flow_model``).
+  ``flow_model``). OT and EOT warn when a training fold has no more rows than
+  features.
 - Groups in ``conf_int()`` can name their features:
   ``groups={"vitals": ["LB", "AC"]}``, also mixed with column indices
   (integers are always positions). A
@@ -152,6 +154,17 @@
   the same tests.
 
 ### Fixed
+- A unit with zero standard error has an infinite z-score, with the sign of its
+  distance from the margin, and is ranked by it. It had z = 0, the value of a
+  unit at the margin.
+- ``sampling_method='permutation'`` with one explained row, and ``'condperm'``
+  with the default permuter and no more rows than features, raise an error; the
+  counterfactuals equalled the rows, so every score was zero.
+- ``diagnose(X_orig=...)`` refuses a frame with other columns or another order.
+- Explainers copy their background data, so that editing the caller's array
+  later does not change the scores.
+- ``FlowExplainer.fit_flow(X)`` refuses data whose features differ from those
+  of the explainer, and an array keeps the known feature names.
 - ``ci.summary()`` and ``confidence_interval_plot(ci)`` on a
   ``ConfIntResults`` built without the settings of ``conf_int()`` raise a
   ``ValueError`` naming the missing settings instead of a ``KeyError``
@@ -174,7 +187,9 @@
 - The ``TwoComponentMixture`` docstring no longer raises a ``SyntaxWarning``
   (invalid escape sequence) when ``fdfi.utils`` is first compiled.
 - ``as_latex()`` escapes a backslash in a label as ``\textbackslash{}``
-  (its braces were escaped as well).
+  (its braces were escaped as well), as well as ``<``, ``>`` and ``|``, which
+  print as other characters in the default font encoding, and ``[`` and ``*``,
+  which LaTeX read as options of a line break at the start of a row.
 
 ### Replication
 - The benchmark cross-fits DFI-OT, DFI-EOT and FDFI with

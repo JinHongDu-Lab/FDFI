@@ -27,6 +27,16 @@ def probability(value, name):
         raise ValueError(f"{name} must be strictly between 0 and 1, got {value!r}")
 
 
+def probabilities(values, message):
+    """Clip to [0, 1] values that leave it by rounding only, such as a weighted
+    average of probabilities; larger excesses raise ``message``."""
+    if not ((values < 0) | (values > 1)).any():
+        return values
+    if ((values < -1e-6) | (values > 1 + 1e-6)).any():
+        raise ValueError(message)
+    return np.clip(values, 0, 1)
+
+
 def boolean(value, name):
     if not isinstance(value, (bool, np.bool_)):
         raise ValueError(f"{name} must be a boolean, got {value!r}")

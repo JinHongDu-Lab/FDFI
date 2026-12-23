@@ -121,11 +121,12 @@ def _feature_order(index, d: int, labelings: list, what: str):
 
 def _label_groups(labels) -> dict:
     """``{label: positions}`` for a vector with one group label per feature."""
+    # Before the conversion, which turns a NaN among strings into "nan".
+    if any(check._missing_label(label) for label in labels):
+        raise ValueError("groups contains missing labels")
     labels = np.asarray(labels)
     if labels.dtype.kind in "fc" and not np.isfinite(labels).all():
-        raise ValueError("groups contains missing or nonfinite labels")
-    if any(label is None for label in labels.tolist()):
-        raise ValueError("groups contains missing labels")
+        raise ValueError("groups contains nonfinite labels")
     try:
         unique = np.unique(labels)
         # Plain Python labels (str, int) rather than NumPy scalars.
@@ -532,7 +533,9 @@ def wald_inference(
                 pvalues = np.minimum(2 * pvalues, 1.0)
         pvalues = np.where(np.isfinite(pvalues), pvalues, 1.0)
 
-    signed_z = np.where(np.isfinite(z_scores), z_scores, 0.0)
+    # A unit with zero standard error is infinitely far from the margin, or at
+    # it (0 / 0), where its z-score is 0.
+    signed_z = np.where(np.isnan(z_scores), 0.0, z_scores)
     # Rank 1 = highest z-score; a stable sort orders ties by position.
     ranking = np.empty(len(signed_z), dtype=int)
     ranking[np.argsort(-signed_z, kind="stable")] = np.arange(1, len(signed_z) + 1)
