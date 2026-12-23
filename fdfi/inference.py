@@ -87,12 +87,20 @@ def _feature_order(index, d: int, labelings: list, what: str):
 
     A default index ``0..d-1`` is positional. A named index is aligned by
     name with one of ``labelings``, in any order. Without feature names, only
-    the default index is accepted.
+    the default index is accepted. When the names are the integers ``0..d-1``
+    in another order, the default index is ambiguous and is refused.
     """
     labels = tuple(index)
     if len(labels) != d or not index.is_unique:
         raise ValueError(f"{what} must have {d} unique feature rows, got {len(labels)}")
     if labels == tuple(range(d)):
+        if any(set(names) == set(labels) and tuple(names) != labels
+               for names in labelings):
+            raise ValueError(
+                f"{what} has the index 0..{d - 1}, which are also the feature "
+                "names in another order, so it could mean positions or names; "
+                "give a dict of column positions or an array in feature order"
+            )
         return np.arange(d)
     if not labelings:
         raise ValueError(
@@ -138,7 +146,8 @@ def normalize_groups(
     ``groups`` is one of
 
     - a dict ``{name: features}``, whose features are integer column indices
-      or feature names, in any mix;
+      or feature names, in any mix (integers are always column positions, as
+      with ``DataFrame.iloc``);
     - a vector with one group label per feature: a NumPy array or a list in
       feature order, or a pandas Series indexed by the feature names (in any
       order) or by positions;

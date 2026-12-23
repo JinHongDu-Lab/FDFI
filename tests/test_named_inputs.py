@@ -361,3 +361,45 @@ def test_summary_bar_of_inference_results(data):
         assert plots.summary_bar(unnamed, show=False)[2].feature.str.startswith("Feature").all()
     finally:
         plt.close("all")
+
+
+def test_integer_feature_names_in_groups():
+    from fdfi.inference import normalize_groups
+
+    names = (2, 0, 1)
+    labels = ["big", "small", "mid"]
+    # A named index in another order is aligned by name.
+    g = pd.Series(labels, index=list(names))
+    assert {k: list(v) for k, v in normalize_groups(g, 3, names).items()} == {
+        "big": [0], "mid": [2], "small": [1]}
+    # The index 0..d-1 could mean positions or these names: refused.
+    with pytest.raises(ValueError, match="positions or names"):
+        normalize_groups(g.sort_index(), 3, names)
+    frame = pd.DataFrame({"a": [1, 0, 0], "b": [0, 1, 1]})
+    with pytest.raises(ValueError, match="positions or names"):
+        normalize_groups(frame, 3, names)
+    # With names 0..d-1 in order, positions and names agree.
+    assert list(normalize_groups(g.sort_index(), 3, (0, 1, 2))["small"]) == [0]
+    # Dict integers are positions, as with DataFrame.iloc.
+    assert list(normalize_groups({"g": [2]}, 3, names)["g"]) == [2]
+
+
+def test_plots_keep_missing_feature_values():
+    rng = np.random.default_rng(0)
+    values = rng.normal(size=(20, 3))
+    features = pd.DataFrame(rng.normal(size=(20, 3)), columns=["a", "b", "c"])
+    features.iloc[3, 1] = np.nan
+    fig, _ = plots.summary_plot(values, features=features, show=False)
+    plt.close(fig)
+    fig, _ = plots.dependence_plot("b", values, features, show=False)
+    plt.close(fig)
+    features = pd.concat([features] * 3, ignore_index=True)  # 60 rows
+    plt.close(plots.correlation_heatmap(features, show=False)[0])
+    features = features.iloc[:20]
+    values[0, 0] = np.nan
+    fig, _ = plots.summary_plot(values, features=features, show=False)
+    plt.close(fig)
+    fig, _ = plots.waterfall_plot(values, features=features, row=1, show=False)
+    plt.close(fig)
+    with pytest.raises(ValueError, match="real numeric"):
+        plots.summary_plot(values, features=features.astype(str), show=False)

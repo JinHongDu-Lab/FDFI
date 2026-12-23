@@ -66,24 +66,23 @@ def _contributions(values, features, names):
                 raise ValueError(
                     "features index must match the evaluation index in the same row order"
                 )
-    array = check.numeric(values, "shap_values")
+    array = check.numeric(values, "shap_values", finite=False)
     if not array.size:
         raise ValueError("shap_values must be nonempty")
     return array.astype(float, copy=False), names
 
 
-def _as_1d(values: ArrayLike, name: str, *, finite=True) -> np.ndarray:
-    """Return a finite-shape 1D float array."""
-    arr = check.numeric(values, name) if finite else np.asarray(values)
-    arr = arr.astype(float, copy=False)
+def _as_1d(values: ArrayLike, name: str, *, finite=False) -> np.ndarray:
+    """Return a 1D float array; NaN and infinite values are kept unless ``finite``."""
+    arr = check.numeric(values, name, finite=finite).astype(float, copy=False)
     if arr.ndim != 1 or not arr.size:
         raise ValueError(f"{name} must be 1-dimensional; got shape {arr.shape}")
     return arr
 
 
 def _as_2d(values: ArrayLike, name: str) -> np.ndarray:
-    """Return a 2D float array."""
-    arr = check.numeric(values, name).astype(float, copy=False)
+    """Return a 2D float array; NaN and infinite values are kept."""
+    arr = check.numeric(values, name, finite=False).astype(float, copy=False)
     if arr.ndim != 2 or not arr.size:
         raise ValueError(f"{name} must be 2-dimensional; got shape {arr.shape}")
     return arr
@@ -195,7 +194,7 @@ def _sanitize_se(se: Optional[ArrayLike], n_features: int) -> np.ndarray:
     if se is None:
         return np.zeros(n_features, dtype=float)
 
-    se_arr = _as_1d(se, "se_X", finite=False)
+    se_arr = _as_1d(se, "se_X")
     if se_arr.shape[0] != n_features:
         raise ValueError(f"se_X has length {se_arr.shape[0]} but expected {n_features}")
 
@@ -1166,8 +1165,8 @@ def confidence_interval_plot(
             f" got {alternative!r}"
         )
 
-    lower = _as_1d(lower, "ci_results.get_ci()[0]", finite=False)
-    upper = _as_1d(upper, "ci_results.get_ci()[1]", finite=False)
+    lower = _as_1d(lower, "ci_results.get_ci()[0]")
+    upper = _as_1d(upper, "ci_results.get_ci()[1]")
     n_features = score.shape[0]
     if lower.shape[0] != n_features or upper.shape[0] != n_features:
         raise ValueError("score, ci_lower, and ci_upper must have the same length")
@@ -1182,7 +1181,7 @@ def confidence_interval_plot(
     else:
         names = _feature_names(feature_names, n_features)
 
-    ranking = _as_1d(ci_results.get_ranking(), "ci_results.get_ranking()")
+    ranking = _as_1d(ci_results.get_ranking(), "ci_results.get_ranking()", finite=True)
     reject = np.asarray(ci_results.get_reject_null())
     if ranking.shape[0] != n_features or reject.shape[0] != n_features:
         raise ValueError("ranking and reject_null must have the same length as score")

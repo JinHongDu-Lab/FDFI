@@ -340,7 +340,8 @@ class ExplanationResults(_ResultBase):
             Group assignment for features. Accepts:
 
             - ``dict``: ``{group_name: features}``, with integer column
-              indices or feature names, e.g. ``{"vitals": ["LB", "AC"]}``.
+              indices (always positions) or feature names, e.g.
+              ``{"vitals": ["LB", "AC"]}``.
             - a vector of *d* group labels: a NumPy array or a list in feature
               order, or a pandas Series indexed by the feature names.
             - ``pandas.DataFrame``: binary indicator matrix (features x

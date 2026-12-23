@@ -37,8 +37,11 @@ def choice(value, name, options):
         raise ValueError(f"{name} must be one of {options}, got {value!r}")
 
 
-def numeric(values, name):
-    """Keep native numeric dtypes, including NumPy float32 and bool indicators."""
+def numeric(values, name, *, finite=True):
+    """Keep native numeric dtypes, including NumPy float32 and bool indicators.
+
+    With ``finite=False``, NaN and infinite values are allowed (for plots).
+    """
     try:
         arr = np.asarray(values)
         if arr.dtype.kind == "O" and hasattr(values, "to_numpy"):
@@ -54,7 +57,7 @@ def numeric(values, name):
         raise ValueError(
             f"{name} must contain real numeric values, got dtype {arr.dtype}"
         )
-    if not np.isfinite(arr).all():
+    if finite and not np.isfinite(arr).all():
         raise ValueError(
             f"{name} contains NaN or infinite values. Supply finite values."
         )
