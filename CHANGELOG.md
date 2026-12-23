@@ -233,8 +233,8 @@
   same benchmark numbers.
 
 ### Supported Python versions
-- fdfi requires Python 3.10 or later (Python 3.8 and 3.9 have reached end of
-  life); the tests run on Python 3.10 to 3.14.
+- fdfi requires Python 3.11 or later (Python 3.8, 3.9 and 3.10 have reached end
+  of life); the tests run on Python 3.11 to 3.14.
 
 ## [0.2.1] - 2026-11-29
 ### Fixed

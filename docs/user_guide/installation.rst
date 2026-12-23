@@ -81,7 +81,7 @@ Requirements
 
 **Core requirements:**
 
-- Python >= 3.10
+- Python >= 3.11
 - NumPy >= 1.20.0
 - SciPy >= 1.7.0
 
