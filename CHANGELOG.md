@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.3.0] - Unreleased
+## [0.3.0] - 2026-12-23
 ### Changed
 - **Inference is a method of the results object**: ``results.conf_int()``
   replaces ``explainer.conf_int()``. The old method used the results saved by
