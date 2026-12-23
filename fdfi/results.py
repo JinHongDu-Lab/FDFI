@@ -786,7 +786,11 @@ class ConfIntResults(_ResultBase):
         ``as_text()``, ``as_latex()`` and ``as_html()`` export it. The
         settings and the results are in its ``settings`` and ``table``.
         """
-        self._require_settings("summary()")
+        relative = self.settings.get("margin_method") == "relative"
+        self._require_settings(
+            "summary()",
+            self._SUMMARY_SETTINGS + (("margin_fraction",) if relative else ()),
+        )
         return FeatureImportanceSummary(self)
 
     def __repr__(self) -> str:
@@ -937,7 +941,7 @@ class FeatureImportanceSummary:
     def _settings_lines(self) -> List[str]:
         s = self._ci.settings
         lines = []
-        if s["explainer"]:  # None for contributions from outside an explainer
+        if s.get("explainer"):  # None for contributions from outside an explainer
             method = f" ({s['averaging'].upper()})" if s.get("averaging") else ""
             lines.append(f"Method: {s['explainer']}{method}")
         lines += [

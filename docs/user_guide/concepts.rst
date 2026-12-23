@@ -139,7 +139,8 @@ the prediction shift under that loss. For a proper scoring rule (log-loss,
 Brier) it is the associated Bregman divergence between the baseline and
 counterfactual predictions (e.g. :math:`\mathrm{KL}(\hat{Y}\,\|\,f(\tilde{X}_b))`
 for log-loss), which is non-negative and ~0 for null features. Non-proper or
-discontinuous losses (e.g. ``'zero_one'``) are only meaningful with ``y``.
+discontinuous losses (e.g. ``'zero_one'``) are only meaningful with ``y``, which
+``'zero_one'`` requires.
 
 **Jacobian Transformation to X-space**
 

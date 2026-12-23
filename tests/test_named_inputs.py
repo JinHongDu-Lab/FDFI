@@ -403,3 +403,31 @@ def test_plots_keep_missing_feature_values():
     plt.close(fig)
     with pytest.raises(ValueError, match="real numeric"):
         plots.summary_plot(values, features=features.astype(str), show=False)
+
+
+def test_summary_of_constructed_results_with_minimal_settings():
+    from fdfi.results import ConfIntResults
+
+    data = {k: np.array([0.3, 0.0]) for k in ("score", "se", "ci_lower", "ci_upper",
+                                              "pvalue", "zscore")}
+    data["reject_null"] = np.array([True, False])
+    settings = {"alpha": 0.05, "alternative": "greater", "multitest_method": None,
+                "margin": 0.0, "margin_method": "fixed"}
+    text = str(ConfIntResults(data, settings).summary())
+    assert "Method:" not in text and "Significant units: 1 / 2" in text
+    with pytest.raises(ValueError, match="margin_fraction"):
+        ConfIntResults(data, {**settings, "margin_method": "relative"}).summary()
+
+
+def test_zero_one_without_labels_is_refused():
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(60, 3))
+
+    def proba(Z):
+        return 1 / (1 + np.exp(-Z[:, 0]))
+
+    explainer = OTExplainer(proba, X, nsamples=5, loss="zero_one")
+    with pytest.raises(ValueError, match="needs the observed labels y"):
+        explainer(X[:20])
+    y = (X[:20, 0] > 0).astype(int)
+    assert explainer(X[:20], y=y).get_phi_X().shape == (3,)

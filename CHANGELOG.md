@@ -148,7 +148,12 @@
 ### Fixed
 - ``ci.summary()`` and ``confidence_interval_plot(ci)`` on a
   ``ConfIntResults`` built without the settings of ``conf_int()`` raise a
-  ``ValueError`` naming the missing settings instead of a ``KeyError``.
+  ``ValueError`` naming the missing settings instead of a ``KeyError``
+  (``margin_fraction`` is needed only for the relative margin, and
+  ``explainer`` is optional).
+- An explainer with ``loss="zero_one"`` and no ``y`` raises a ``ValueError``
+  saying that the loss needs the observed labels; label-free importance is not
+  meaningful for this discontinuous loss.
 - Check evaluation row labels before pairing contributions with feature
   frames.
 - Reject missing or duplicate feature names, invalid Brier probabilities and

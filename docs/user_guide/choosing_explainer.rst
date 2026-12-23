@@ -207,7 +207,7 @@ If ``y`` is omitted, a label-free form referencing the model's own prediction is
 used instead: :math:`\operatorname{agg}_b L(\hat{Y}, f(\tilde{X}_b)) - L(\hat{Y}, \hat{Y})`.
 This is the prediction shift for regression losses and a Bregman divergence
 (e.g. KL for log-loss) for proper scoring rules. Non-proper losses such as
-``'zero_one'`` should always be used with ``y``.
+``'zero_one'`` require ``y``; an explainer raises an error without it.
 
 **External flow models:**
 

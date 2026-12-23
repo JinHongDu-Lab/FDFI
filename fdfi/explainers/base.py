@@ -196,6 +196,12 @@ class Explainer:
         values = check.matrix(X, "X", width=width)
         check.check_columns(names, self.feature_names)
         response = check.response(y, X, len(values), self._binary)
+        if response is None and self._loss is zero_one:
+            raise ValueError(
+                "loss='zero_one' needs the observed labels y: without labels, "
+                "importance is measured against the model's own predictions, "
+                "which is not meaningful for a discontinuous loss"
+            )
         return values, response, self.feature_names or names
 
     def _predict(self, X):
@@ -392,8 +398,8 @@ class Explainer:
         log-loss or Brier it is the associated Bregman divergence between the
         baseline and counterfactual predictions (e.g. ``KL(ŷ ‖ ŷ_b)`` for
         log-loss), which is non-negative and ~0 for null features.  Non-proper /
-        discontinuous losses (e.g. ``zero_one``) are not meaningful label-free
-        and should be used with ``y_true``.
+        discontinuous losses (e.g. ``zero_one``) are not meaningful label-free;
+        explainers require ``y`` for ``zero_one``.
 
         Parameters
         ----------
