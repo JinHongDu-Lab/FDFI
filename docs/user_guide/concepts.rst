@@ -139,7 +139,8 @@ the prediction shift under that loss. For a proper scoring rule (log-loss,
 Brier) it is the associated Bregman divergence between the baseline and
 counterfactual predictions (e.g. :math:`\mathrm{KL}(\hat{Y}\,\|\,f(\tilde{X}_b))`
 for log-loss), which is non-negative and ~0 for null features. Non-proper or
-discontinuous losses (e.g. ``'zero_one'``) are only meaningful with ``y``.
+discontinuous losses (e.g. ``'zero_one'``) are only meaningful with ``y``, which
+``'zero_one'`` requires.
 
 **Jacobian Transformation to X-space**
 
@@ -222,7 +223,9 @@ A key advantage of DFI is **built-in uncertainty quantification**. The
 - **Multiple Testing Correction**: control of False Discovery Rate (FDR) or
   Family-Wise Error Rate (FWER) via ``multitest_method``.
 
-The returned ``ConfIntResults`` exposes these fields through ``get_*()`` methods:
+The returned ``ConfIntResults`` exposes these fields through ``get_*()`` methods,
+and the group or feature names as
+``names``:
 
 .. list-table::
    :header-rows: 1
@@ -246,8 +249,6 @@ The returned ``ConfIntResults`` exposes these fields through ``get_*()`` methods
      - p-value of the test set by ``alternative``.
    * - ``pvalue_adj``
      - Multiple-testing-adjusted p-values (present when ``multitest_method`` is set).
-   * - ``groups``
-     - List of group names (present when ``groups`` argument is provided).
 
 This enables **statistical feature selection**: identify features that are 
 significantly different from zero or a practical threshold.
@@ -296,9 +297,8 @@ An optional **null-thresholding** step (``threshold_null=True``) zeros out per-f
 negative mean before aggregation, preventing estimation noise from
 artificially deflating group importance.
 
-Previously, this was handled by a separate ``group_importance()`` method,
-which is now deprecated in favor of the more flexible ``conf_int(groups=...)``
-API.
+The former ``group_importance()`` method of the explainers has been removed;
+use ``results.conf_int(groups=...)`` on the results of a call.
 
 Further Reading
 ---------------

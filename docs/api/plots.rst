@@ -8,18 +8,37 @@ The ``fdfi.plots`` module provides static Matplotlib visualizations for FDFI
 diagnostics and results. All functions return Matplotlib objects and accept
 ``show=False`` for tests, scripts, and documentation builds.
 
-Typical inputs come directly from explainer results:
+Pass a result object to retain its labels. A named feature matrix must match
+the result's column order. Explicit ``feature_names`` override display labels.
+For ``summary_plot``, ``dependence_plot`` and ``waterfall_plot``, a feature
+frame must match the result's ``evaluation_index`` in order when available.
+``waterfall_plot`` selects a row of a result or matrix with ``row``: an
+integer position, or a label of the evaluation index (integers are always
+positions, as with ``iloc``). A named row Series passed to it must identify
+the selected row. ``summary_bar`` also takes the result of ``conf_int()``,
+whose scores, standard errors and feature or group names it plots.
+Use the original evaluation frame or the tested rows in input order for
+cross-fitted results. An array on either side uses row positions.
+
+Plots use the CPI averaging. For SCPI pass ``averaging="scpi"`` to the
+array getters and to ``results.conf_int()``. Latent diagnostics use
+coordinate labels.
 
 .. code-block:: python
 
    results = explainer(X_test)
-   ci = explainer.conf_int(alpha=0.05, target="X")
-   feature_names = [f"X{i}" for i in range(X_test.shape[1])]
+   ci = results.conf_int(alpha=0.05, target="X")
+   summary_bar(results, show=False)
+   summary_plot(results, features=X_test, show=False)
+   confidence_interval_plot(ci, show=False)
+   diagnostics_plot(explainer.diagnostics, show=False)
+   waterfall_plot(results, features=X_test, row=0, show=False)
+   dependence_plot(0, results, X_test, show=False)
+   force_plot(0.0, results, show=False)  # mean across rows
+   force_plot(0.0, results, features=X_test, row=0, show=False)  # one row
 
-   summary_bar(results.get_phi_X(), results.get_se_X(), feature_names, show=False)
-   summary_plot(explainer.ueifs_X, features=X_test, feature_names=feature_names, show=False)
-   confidence_interval_plot(ci, feature_names=feature_names, show=False)
-   diagnostics_plot(explainer.diagnostics, feature_names=feature_names, show=False)
+For the explicit array examples below, define display labels with
+``feature_names = [f"X{i}" for i in range(X_test.shape[1])]``.
 
 Global Importance
 -----------------
@@ -37,7 +56,7 @@ Summary Plot
 .. autofunction:: fdfi.plots.summary_plot
 
 ``summary_plot`` draws a SHAP-like dot summary for 2D per-sample attribution
-arrays such as ``explainer.ueifs_X`` or ``explainer.ueifs_Z``. For 1D aggregate
+arrays such as ``results.get_ueifs_X()`` or ``results.get_ueifs_Z()``. For 1D aggregate
 arrays, it delegates to ``summary_bar``.
 
 Single-Explanation Views
@@ -51,8 +70,8 @@ Use these for one row of per-sample UEIFs:
 
 .. code-block:: python
 
-   waterfall_plot(explainer.ueifs_X[0], feature_names=feature_names, show=False)
-   force_plot(0.0, explainer.ueifs_X[0], feature_names=feature_names, show=False)
+   waterfall_plot(results.get_ueifs_X()[0], feature_names=feature_names, show=False)
+   force_plot(0.0, results.get_ueifs_X()[0], feature_names=feature_names, show=False)
 
 Dependence Plot
 ---------------
@@ -66,7 +85,7 @@ points by an interaction feature:
 
    dependence_plot(
        "X0",
-       explainer.ueifs_X,
+       results.get_ueifs_X(),
        X_test,
        feature_names=feature_names,
        interaction_index="X1",
@@ -105,8 +124,8 @@ title.  New styling kwargs: ``stub_fraction`` (default ``0.06``),
 
    from fdfi.plots import confidence_interval_plot
 
-   ci_two = explainer.conf_int(alpha=0.05, alternative="two-sided")
-   ci_gt  = explainer.conf_int(alpha=0.05, alternative="greater")
+   ci_two = results.conf_int(alpha=0.05, alternative="two-sided")
+   ci_gt  = results.conf_int(alpha=0.05, alternative="greater")
 
    confidence_interval_plot(ci_two, feature_names=feature_names, show=False)
    confidence_interval_plot(ci_gt,  feature_names=feature_names, show=False)
