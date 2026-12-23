@@ -218,6 +218,7 @@ def test_inference_is_reachable_from_package():
     assert callable(fdfi.inference.wald_inference)
     # Contributions computed elsewhere go through the results object.
     assert not hasattr(fdfi.inference, "conf_int")
+    assert fdfi.CrossFitExplainer is fdfi.explainers.CrossFitExplainer
 
 
 def test_relative_margin_without_contributions_explains_itself():
