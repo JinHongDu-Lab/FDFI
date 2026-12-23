@@ -51,9 +51,10 @@ replication/
 
 - `fdfi-0.3.0.tar.gz`: source code of fdfi 0.3.0, the version described in
   the manuscript and used by these scripts. The simulation results in
-  `simulation/results/` were computed with fdfi 0.2.1; version 0.3.0 changes
-  the inference interface, not the benchmark calculations, and gives the same
-  numbers.
+  `simulation/results/` were computed with fdfi 0.2.1, except those of FDFI
+  and the times of OT, EOT and FDFI, computed with 0.3.0; version 0.3.0
+  changes the inference interface, not the benchmark calculations, and gives
+  the same numbers.
 - `requirements.txt`: the Python packages and versions used for the reported
   results.
 - `requirements-lock.txt`: the complete list of installed packages, including
@@ -92,10 +93,10 @@ replication/
 - `simulation_plot.py`: plotting functions.
 - `results/simulation_benchmark_cpi.csv`, `results/simulation_benchmark_scpi.csv`:
   benchmark summaries over 50 seeds (Figures 1 and B.1), computed with fdfi 0.2.1
-  by `rerun_parallel.py`.
+  (FDFI with 0.3.0) by `rerun_parallel.py`.
 - `results/runtime_results.csv`, `results/runtime_summary.csv`: evaluation
   times over 16 repetitions (Figure 2). The OT, EOT and FDFI times were
-  measured with fdfi 0.2.1 on the same machine as the other methods; the times
+  measured with fdfi 0.3.0 on the same machine as the other methods; the times
   of LOCO, CPI, nLOCO, dLOCO and SHAP, which do not call fdfi, are from the
   earlier run.
 - `figures/`: Figures 1, 2 and B.1 as reported in the manuscript.
@@ -216,7 +217,10 @@ are roughly estimated as follows:
 `run_benchmark.py --rerun` runs the seeds one after another. On a machine with
 many cores, `rerun_parallel.py` gives the same results in a few hours by
 running the seeds in parallel worker processes, which share one GPU for flow
-training. It was used to compute the results in `results/` with fdfi 0.2.1:
+training. It was used to compute the results in `results/` with fdfi 0.2.1,
+and those of FDFI and the OT, EOT and FDFI times with fdfi 0.3.0
+(`benchmark --families FDFI`, then `merge --base` with the feature results of
+the earlier run):
 
 ```bash
 cd simulation
@@ -229,14 +233,19 @@ python rerun_parallel.py merge      # update results/ and draw Figures 1, 2 and 
 - `--workers` sets the number of worker processes and `--threads` the number
   of CPU threads of each worker. Each worker runs the full design for its share
   of the 50 seeds.
+- `benchmark` runs only the fdfi methods given with `--families`, if any
+  (e.g. `--families FDFI`).
 - `runtime` runs sequentially, as in `run_benchmark.py`, because it records
   wall-clock times. Run it on an otherwise idle machine. It times only OT, EOT
   and FDFI, or the methods given with `--methods` (e.g. `--methods OT EOT`);
   the times of the other methods are kept from `results/runtime_results.csv`.
 - `merge` replaces the rows of every method that was rerun in `results/` and
-  keeps the other rows.
+  keeps the other rows. After a `benchmark` run of only some `--families`,
+  give it the feature results of the run being updated with `--base`, so that
+  the rerun methods keep the bootstrap draws of their intervals, which depend
+  on the position of their rows.
 - Intermediate results are written to `rerun/parallel/`.
 
 On the machine described above, with 50 workers of 4 threads, the benchmark took
-about 3.5 hours for DFI-OT, DFI-EOT and FDFI and about 45 minutes for LOCO and
-CPI. The runtime step took about 3 hours.
+about 3.5 hours for DFI-OT, DFI-EOT and FDFI (about 1.5 hours for FDFI alone)
+and about 45 minutes for LOCO and CPI. The runtime step took about 3 hours.

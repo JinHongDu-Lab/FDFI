@@ -171,9 +171,18 @@
   function, and sets the FDFI resampling pool with ``set_flow()``; the numbers
   are unchanged. The forests are fitted in parallel (with the shard's
   threads in ``rerun_parallel.py``) and predict serially.
-- The DFI-OT and DFI-EOT times of Figure 2 were remeasured with fdfi 0.3.0
-  (means within 6% of the earlier ones); ``rerun_parallel.py runtime
-  --methods`` times only the given methods.
+- The FDFI rows of the benchmark (Figures 1 and B.1) and the DFI-OT, DFI-EOT
+  and FDFI times of Figure 2 were recomputed with fdfi 0.3.0 and Python
+  3.13.18 on the machine of the reported results, whose GPU software had
+  changed since the earlier run. The AUC, power and Type-I error of FDFI and
+  their bootstrap intervals are unchanged; the mean times are 2-14% lower.
+- ``rerun_parallel.py``: ``benchmark --families`` and ``runtime --methods``
+  run only the given methods. After a benchmark run of only some families,
+  ``merge --base`` puts the new rows in place of those in the feature results
+  of the earlier run, so that every method keeps the bootstrap seeds of its
+  intervals, which depend on the position of its rows; ``merge`` refuses such
+  a run without ``--base``. ``merge`` keeps the order and the exact values of
+  the rows it does not replace.
 - ``case_studies.py`` no longer suppresses warnings. Both case studies keep
   their data in pandas data frames (case study 1 explains ``rf.predict``),
   so feature names reach the results, tables and plots without being passed
@@ -182,10 +191,13 @@
   NumPy's ``multivariate_normal``, are reproduced exactly on Linux x86-64 (the
   platform of the reported results) and differ on other platforms.
 - The replication environment uses Python 3.13.18 instead of 3.10.19, with
-  the same versions of all other packages.
+  the same versions of all other packages. ``requirements-lock.txt`` lists the
+  environment in which the case studies and the benchmark were rerun with it
+  on the machine of the reported results.
 - The bundled source archive is ``fdfi-0.3.0.tar.gz``, whose interface the
-  scripts use; the shipped simulation results were computed with fdfi 0.2.1,
-  and 0.3.0 gives the same benchmark numbers.
+  scripts use; the shipped simulation results were computed with fdfi 0.2.1
+  (FDFI and the times of OT, EOT and FDFI with 0.3.0), and 0.3.0 gives the
+  same benchmark numbers.
 
 ### Supported Python versions
 - fdfi requires Python 3.10 or later (Python 3.8 and 3.9 have reached end of
