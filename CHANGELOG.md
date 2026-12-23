@@ -136,6 +136,12 @@
 - ``waterfall_plot(results, row=...)`` accepts a label of the evaluation
   index as well as a position; ``summary_bar()`` accepts the result of
   ``conf_int()``.
+- ``force_plot(base_value, results, row=...)`` plots one observation, selected
+  as in ``waterfall_plot``; without ``row`` it still averages over the rows,
+  but feature values for its labels now require ``row``, so that one
+  observation's values no longer label the averaged contributions. A ``row``
+  given with a single vector of contributions raises an error instead of being
+  ignored.
 - ``OTExplainer``, ``EOTExplainer``, ``FlowExplainer`` and
   ``CrossFitExplainer`` are available from the top-level package
   (``from fdfi import OTExplainer``) as well as from ``fdfi.explainers``.

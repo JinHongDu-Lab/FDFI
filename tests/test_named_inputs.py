@@ -431,3 +431,31 @@ def test_zero_one_without_labels_is_refused():
         explainer(X[:20])
     y = (X[:20, 0] > 0).astype(int)
     assert explainer(X[:20], y=y).get_phi_X().shape == (3,)
+
+
+def test_force_plot_selects_a_row():
+    rng = np.random.default_rng(0)
+    values = pd.DataFrame(rng.normal(size=(10, 3)), columns=["a", "b", "c"],
+                          index=[f"r{i}" for i in range(10)])
+    features = pd.DataFrame(rng.normal(size=(10, 3)), columns=["a", "b", "c"],
+                            index=values.index)
+
+    def widths(ax):
+        return sorted(round(abs(p.get_width()), 6) for p in ax.patches)
+
+    fig, ax = plots.force_plot(0.0, values, features=features, row="r5", show=False)
+    assert widths(ax) == sorted(np.round(np.abs(values.loc["r5"].to_numpy()), 6))
+    plt.close(fig)
+    fig, ax = plots.force_plot(0.0, values, features=features.iloc[5], row=5, show=False)
+    assert widths(ax) == sorted(np.round(np.abs(values.iloc[5].to_numpy()), 6))
+    plt.close(fig)
+    # Without row and features, the contributions are averaged.
+    fig, ax = plots.force_plot(0.0, values, show=False)
+    assert widths(ax) == sorted(np.round(np.abs(values.mean().to_numpy()), 6))
+    plt.close(fig)
+    with pytest.raises(ValueError, match="row is required"):
+        plots.force_plot(0.0, values, features=features.iloc[5], show=False)
+    with pytest.raises(ValueError, match="row selects"):
+        plots.force_plot(0.0, values.iloc[0], row=0, show=False)
+    with pytest.raises(ValueError, match="row selects"):
+        plots.waterfall_plot(values.iloc[0], row=0, show=False)

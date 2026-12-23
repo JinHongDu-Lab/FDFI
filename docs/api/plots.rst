@@ -35,6 +35,7 @@ coordinate labels.
    waterfall_plot(results, features=X_test, row=0, show=False)
    dependence_plot(0, results, X_test, show=False)
    force_plot(0.0, results, show=False)  # mean across rows
+   force_plot(0.0, results, features=X_test, row=0, show=False)  # one row
 
 For the explicit array examples below, define display labels with
 ``feature_names = [f"X{i}" for i in range(X_test.shape[1])]``.

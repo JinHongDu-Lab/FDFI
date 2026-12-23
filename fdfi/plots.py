@@ -562,6 +562,36 @@ def summary_plot(
     return fig, ax
 
 
+def _select_row(values, shap_values, features, row):
+    """Contributions and feature values of one observation of a matrix."""
+    index = None
+    for source in (shap_values, features):
+        if isinstance(source, ExplanationResults):
+            index = source.evaluation_index
+        elif hasattr(source, "columns"):
+            index = source.index
+        if index is not None:
+            break
+    row = _resolve_row(row, len(values), index)
+    # A Series selected with frame.iloc[row] carries the original row label.
+    if (
+        isinstance(shap_values, ExplanationResults)
+        and getattr(features, "name", None) is not None
+        and hasattr(features, "iloc")
+        and np.ndim(features) == 1
+    ):
+        index = shap_values.evaluation_index
+        if index is not None and not index[row : row + 1].isin([features.name])[0]:
+            raise ValueError(
+                f"features row label must match the evaluation index at row {row}"
+            )
+    if features is not None and np.ndim(features) == 2:
+        if np.shape(features) != values.shape:
+            raise ValueError("features must match the contribution matrix shape")
+        features = np.asarray(features)[row]
+    return values[row], features
+
+
 def waterfall_plot(
     shap_values: ArrayLike,
     features: Optional[ArrayLike] = None,
@@ -614,33 +644,11 @@ def waterfall_plot(
     """
     check.real(base_value, "base_value")
     values, feature_names = _contributions(shap_values, features, feature_names)
+    row = kwargs.pop("row", None)
     if values.ndim == 2:
-        index = None
-        for source in (shap_values, features):
-            if isinstance(source, ExplanationResults):
-                index = source.evaluation_index
-            elif hasattr(source, "columns"):
-                index = source.index
-            if index is not None:
-                break
-        row = _resolve_row(kwargs.pop("row", None), len(values), index)
-        # A Series selected with frame.iloc[row] carries the original row label.
-        if (
-            isinstance(shap_values, ExplanationResults)
-            and getattr(features, "name", None) is not None
-            and hasattr(features, "iloc")
-            and np.ndim(features) == 1
-        ):
-            index = shap_values.evaluation_index
-            if index is not None and not index[row : row + 1].isin([features.name])[0]:
-                raise ValueError(
-                    f"features row label must match the evaluation index at row {row}"
-                )
-        if features is not None and np.ndim(features) == 2:
-            if np.shape(features) != values.shape:
-                raise ValueError("features must match the contribution matrix shape")
-            features = np.asarray(features)[row]
-        values = values[row]
+        values, features = _select_row(values, shap_values, features, row)
+    elif row is not None:
+        raise ValueError("row selects an observation of a matrix of contributions")
     values = _as_1d(values, "shap_values")
     n_features = values.shape[0]
     names = _feature_names(feature_names, n_features)
@@ -737,10 +745,14 @@ def force_plot(
     base_value : float
         Baseline model output.
     shap_values : array-like of shape (n_features,) or (n_samples, n_features)
-        FDFI attributions. If a 2D array is supplied, values are averaged across
-        samples before plotting.
+        FDFI attributions, or an ExplanationResults object. For a matrix or
+        results, pass ``row`` (an integer position or a label of the
+        evaluation index) to plot one observation; without ``row`` and
+        ``features``, the contributions are averaged across samples.
     features : array-like, optional
-        Feature values for single-sample label annotations.
+        Feature values for label annotations: one observation's values, or a
+        matrix from which ``row`` is taken. With a matrix of contributions,
+        ``row`` is then required.
     feature_names : sequence of str, optional
         Feature names.
     max_display : int, default=10
@@ -765,8 +777,13 @@ def force_plot(
     """
     values, feature_names = _contributions(shap_values, features, feature_names)
     check.real(base_value, "base_value")
-    if values.ndim == 2:
+    row = kwargs.pop("row", None)
+    if values.ndim == 2 and (row is not None or features is not None):
+        values, features = _select_row(values, shap_values, features, row)
+    elif values.ndim == 2:
         values = np.nanmean(values, axis=0)
+    elif row is not None:
+        raise ValueError("row selects an observation of a matrix of contributions")
     elif values.ndim != 1:
         raise ValueError(f"shap_values must be 1D or 2D; got shape {values.shape}")
 
