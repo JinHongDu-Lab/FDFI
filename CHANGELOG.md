@@ -171,6 +171,9 @@
   function, and sets the FDFI resampling pool with ``set_flow()``; the numbers
   are unchanged. The forests are fitted in parallel (with the shard's
   threads in ``rerun_parallel.py``) and predict serially.
+- The DFI-OT and DFI-EOT times of Figure 2 were remeasured with fdfi 0.3.0
+  (means within 6% of the earlier ones); ``rerun_parallel.py runtime
+  --methods`` times only the given methods.
 - ``case_studies.py`` no longer suppresses warnings. Both case studies keep
   their data in pandas data frames (case study 1 explains ``rf.predict``),
   so feature names reach the results, tables and plots without being passed
