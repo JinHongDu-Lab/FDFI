@@ -7,6 +7,7 @@ import functools
 import numpy as np
 import pytest
 
+from fdfi.explainers import OTExplainer
 from fdfi.losses import (
     resolve_loss,
     available_losses,
@@ -77,9 +78,10 @@ class TestBuiltinLosses:
     def test_shapes_no_reduction(self):
         y_true = np.array([1.0, 2.0, 3.0])
         y_pred = np.array([1.5, 2.0, 2.0])
-        for fn in (squared_error, absolute_error, huber, pinball, brier):
+        for fn in (squared_error, absolute_error, huber, pinball):
             out = fn(y_true, y_pred)
             assert out.shape == (3,)
+        assert brier(np.array([0, 1, 0]), np.array([0.1, 0.6, 0.3])).shape == (3,)
 
     def test_squared_error_values(self):
         assert np.allclose(
@@ -129,3 +131,41 @@ class TestBuiltinLosses:
         y_pred = np.array([[0.9, 0.1], [0.2, 0.8]])
         out = log_loss(y_true, y_pred)
         assert out.shape == (2, 2)
+
+
+@pytest.mark.parametrize("dtype", [bool, np.uint8])
+def test_explainer_accepts_nonfloat_custom_loss(dtype):
+    X = np.random.default_rng(0).normal(size=(60, 3))
+    y = (X[:, 0] > 0).astype(float)
+
+    def model(Z):
+        return 1 / (1 + np.exp(-3 * Z[:, 0]))
+
+    def mistakes(as_type):
+        return lambda y_true, p: ((p >= 0.5) != y_true).astype(as_type)
+
+    results, expected = (
+        OTExplainer(model, X, nsamples=5, loss=mistakes(t))(X, y=y)
+        for t in (dtype, float)
+    )
+    for averaging in ("cpi", "scpi"):
+        np.testing.assert_array_equal(
+            results.get_ueifs_X(averaging), expected.get_ueifs_X(averaging)
+        )
+
+
+@pytest.mark.parametrize("loss", ["log_loss", "brier", "zero_one"])
+def test_probabilities_may_exceed_the_range_by_rounding(loss):
+    X = np.random.default_rng(0).normal(size=(60, 3))
+    y = (X[:, 0] > 0).astype(float)
+
+    def model(excess):
+        return lambda Z: np.where(Z[:, 0] > 0, 1 + excess, -excess)
+
+    results, expected = (
+        OTExplainer(model(excess), X, nsamples=5, loss=loss)(X, y=y)
+        for excess in (2e-16 * 2, 0.0)
+    )
+    np.testing.assert_array_equal(results.get_ueifs_X(), expected.get_ueifs_X())
+    with pytest.raises(ValueError, match="probabilities in"):
+        OTExplainer(model(1e-3), X, nsamples=5, loss=loss)(X, y=y)

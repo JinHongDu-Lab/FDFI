@@ -44,24 +44,27 @@ narrow for the importance under the population covariance.
 Variance Floor
 --------------
 
-When many features have near-zero importance, their raw SEs can be
-spuriously small, causing inflated z-scores.  FDFI addresses this by fitting
-a :class:`~fdfi.utils.TwoComponentMixture` to the distribution of raw standard
-errors and using the upper quantile of the *smaller* (noise) component as a
-**variance floor**.  All SEs below the floor are clamped to the floor before
-computing z-statistics.
+Near ``phi_j = 0`` the raw SEs of a quadratic functional can be spuriously
+small, causing inflated z-scores in a test against a margin at or near zero.
+A **variance floor** adds a constant to the squared SEs,
+``se = sqrt(se_raw**2 + floor**2)``. With ``var_floor_method='mixture'`` the
+floor is the upper quantile (``var_floor_quantile``) of the *smaller* (noise)
+component of a :class:`~fdfi.utils.TwoComponentMixture` fitted to the raw SEs;
+with ``'fixed'`` it is ``var_floor_c / sqrt(n)``; ``'none'`` adds nothing.
 
-This prevents noise-level importances from appearing statistically significant
-and is especially useful when the number of features is large.
-
-**Controlling the floor**:
+The default, ``'auto'``, uses no floor with the default relative margin, whose
+null boundary is away from zero (see below), and the mixture floor with the
+other margins. If the total importance is not significantly positive at level
+``alpha`` (a one-sided z test of the sum of the estimates of all features),
+the relative margin is itself near zero, so ``'auto'`` uses the mixture floor
+there too, and the summary says so.
 
 .. code-block:: python
 
-   ci = explainer.conf_int(
-       alpha=0.05,
-       variance_floor_q=0.90,     # quantile of the noise component (default 0.90)
-       variance_floor_method="mixture",
+   ci = results.conf_int(
+       margin_method="fixed", margin=0.0,
+       var_floor_method="mixture",
+       var_floor_quantile=0.90,   # quantile of the noise component (default 0.95)
    )
 
 ----
@@ -69,15 +72,36 @@ and is especially useful when the number of features is large.
 The Margin Parameter
 --------------------
 
-By default, ``conf_int()`` tests the null hypothesis ``phi_j = 0``.  A
-positive ``margin`` shifts the null to ``phi_j = margin``, testing whether
-feature importance is *practically significant* (not merely nonzero):
+``conf_int()`` tests the null hypothesis ``H0: phi_j <= m`` for a margin
+``m >= 0``. Feature importance is a quadratic functional, so at
+``phi_j = 0`` its influence function degenerates and Wald intervals are not
+valid near zero; a test of ``phi_j <= 0`` can then report a feature with no
+effect but a small positive estimate (for example from an imperfect
+transformation) as significant.
 
-.. code-block:: python
+By default the margin is **relative**: ``H0: phi_j <= c * total``, where the
+total is the sum of the estimates of all features (negative estimates set to
+zero) and ``c = margin_fraction`` is 0.01, so a unit is significant when it
+carries more than 1% of the total importance. The test is the Wald test of
+``phi_j - c * total``, whose per-observation contribution is
+``psi_j - c * psi_total``: its standard error includes the sampling error of
+``m``, and at the null boundary ``phi_j = m > 0`` the influence function does
+not degenerate, so the test is regular and needs no variance floor (unless
+the total importance is not significantly positive, see above). For a
+group, ``psi_j`` is the sum of the contributions of its features; the total
+stays the sum over all features.
 
-   ci = explainer.conf_int(alpha=0.05, margin=0.05)
-
-Three margin strategies are available:
+The intervals are for ``phi_j`` itself (with the relative margin, their
+half-width uses the standard error of ``phi_j - m``): a unit is significant
+when its interval lies above ``m`` (below ``m`` for ``alternative='less'``),
+not above 0. The table from ``ci.summary()`` states ``H0``, the value of ``m``
+and the rule that set it, and gives the z-statistic ``(phi_j - m) / se``. With
+the relative margin, the interval of a feature that dominates the total is
+narrower than one from the standard error of ``phi_j``, by about the fraction
+``c``. This is negligible at the default 0.01; with a large ``margin_fraction``,
+use the intervals only to compare ``phi_j`` with ``m``. The
+data frame from ``ci.summary_frame()`` holds the same results; there, read
+``m`` from ``ci.settings["margin"]``.
 
 .. list-table::
    :header-rows: 1
@@ -85,15 +109,38 @@ Three margin strategies are available:
 
    * - ``margin_method``
      - Behaviour
+   * - ``'relative'`` (default)
+     - ``m = margin_fraction * total``, with ``margin_fraction=0.01``. Needs
+       the per-observation contributions, which every explainer's results
+       hold.
    * - ``'fixed'``
-     - Use the provided ``margin`` value directly.
+     - Use the provided ``margin`` value, prespecified on the scale of the
+       importance.
+   * - ``'auto'``
+     - ``'gap'`` with fewer than 30 units and ``'mixture'`` otherwise.
    * - ``'gap'``
-     - Set the margin to the midpoint of the largest gap in the sorted point
-       estimates.  Useful for separating important from unimportant features
-       automatically.
+     - Sort the estimates and set ``m`` to the top of the lower cluster, below
+       the largest gap on the log scale. ``m`` is then the estimate of one
+       unit, whose z-statistic is 0; the summary table marks it with
+       ``(m)``.
    * - ``'mixture'``
-     - Fit a :class:`~fdfi.utils.TwoComponentMixture` to the point estimates;
-       use the upper quantile of the smaller component as the margin.
+     - Fit a :class:`~fdfi.utils.TwoComponentMixture` to the estimates and use
+       the upper quantile (``margin_quantile``) of the smaller component.
+
+The relative margin is set by the prespecified fraction ``c``, not chosen
+from the estimates. The ``'gap'``, ``'mixture'`` and ``'auto'`` margins are
+exploratory: the intervals and p-values do not account for the selection of
+``m``, and under the gap rule one unit's estimate is ``m``. A margin fixed on
+the scale of the importance is prespecified too; with ``m = 0`` use a
+variance floor:
+
+.. code-block:: python
+
+   ci = results.conf_int(
+       alternative="greater",
+       margin_method="fixed", margin=0.0,
+       var_floor_method="fixed",
+   )
 
 ----
 
@@ -129,7 +176,7 @@ margin is not significant.
 .. code-block:: python
 
    # One-sided test (greater)
-   ci = explainer.conf_int(alpha=0.05, alternative="greater")
+   ci = results.conf_int(alpha=0.05, alternative="greater")
 
    from fdfi.plots import confidence_interval_plot
    confidence_interval_plot(ci, feature_names=feature_names)
@@ -148,7 +195,7 @@ is inflated.  Pass ``multitest_method`` to apply one of the
 
 .. code-block:: python
 
-   ci = explainer.conf_int(
+   ci = results.conf_int(
        alpha=0.05,
        alternative="greater",
        multitest_method="fdr_bh",   # Benjamini-Hochberg FDR control
@@ -171,36 +218,48 @@ Commonly used methods:
 
 ----
 
+.. _cross-fitting:
+
 Cross-fitting
 -------------
 
-When the test set is small or the model is highly non-linear, the empirical
-cross-covariance used for the Gaussian OT map can over-fit to the background
-sample, inducing finite-sample bias in the attributions.  Cross-fitting
-addresses this by alternating which half of the data is used to fit the OT
-map vs. evaluate the UEIFs:
-
-Cross-fitting is provided by the :class:`~fdfi.explainers.Crossfitting` wrapper,
-which accepts any explainer class:
+Valid inference needs the transformation, the model and the resampling pool
+to be fitted on data independent of the rows they score.
+:class:`~fdfi.explainers.CrossFitExplainer` does this for every row: in each
+of ``K`` folds it fits a clone of the estimator and builds the explainer on
+the training rows, explains the held-out rows, and returns one
+``ExplanationResults`` whose ``conf_int()`` uses ``sqrt(n (K - 1) / K)`` in
+place of ``sqrt(n)`` in the standard errors:
 
 .. code-block:: python
 
-   from fdfi.explainers import Crossfitting, OTExplainer
+   from sklearn.ensemble import RandomForestRegressor
+   from fdfi.explainers import CrossFitExplainer, OTExplainer
 
-   cf = Crossfitting(
-       model.predict,
-       data=X_background,
+   cfe = CrossFitExplainer(
+       RandomForestRegressor(random_state=0),
        explainer_class=OTExplainer,   # or EOTExplainer / FlowExplainer
-       cv=5,                          # 5-fold KFold, or any sklearn splitter
-       nsamples=100,
-       random_state=42,
+       cv=5,                          # shuffled KFold, or a splitter
+       random_state=0,
+       nsamples=50,                   # passed to each fold explainer
    )
-   results = cf()                     # cross-fit on X_background
-   ci = cf.conf_int(alpha=0.05)
+   results = cfe(X, y)
+   print(results.conf_int().summary())                 # also with groups=...
+   results.conf_int(averaging="scpi")
 
-Cross-fitting is especially helpful when ``len(X_background)`` is small
-(< 200) and the number of features is large.  See
-:doc:`choosing_explainer` for the full list of ``Crossfitting`` options.
+Each fold explainer draws from its own stream, spawned from ``random_state``;
+a list of seeds, one per fold of a splitter, sets them directly.
+The test sets must partition the rows (``KFold``, ``StratifiedKFold`` or
+``GroupKFold`` with ``cv_groups``). A binary classifier is explained through
+``predict_proba(X)[:, 1]``, the probability of its second class. With
+``FlowExplainer`` a flow is trained in each fold unless ``flow_model`` is
+passed, for example a flow trained on an auxiliary sample; flows trained on
+each fold define unrelated latent coordinates, so their pooled results hold
+original-space fields only. The benchmark of the replication materials uses
+``CrossFitExplainer`` for DFI-OT, DFI-EOT and FDFI. This replaces the ``Crossfitting`` wrapper of earlier
+versions, which fitted the transformation on all rows. Contributions of
+other importance methods are tested the same way after
+``ExplanationResults.from_contributions(ueifs, n_folds=K)``.
 
 ----
 
@@ -230,7 +289,7 @@ Complete Example
    summary_bar(results.get_phi_X(), results.get_se_X(), feature_names=feature_names)
 
    # One-sided confidence intervals (greater) with FDR correction
-   ci = explainer.conf_int(
+   ci = results.conf_int(
        alpha=0.05,
        alternative="greater",
        multitest_method="fdr_bh",

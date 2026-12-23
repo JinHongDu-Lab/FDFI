@@ -1,5 +1,241 @@
 # Changelog
 
+## [0.3.0] - Unreleased
+### Changed
+- **Inference is a method of the results object**: ``results.conf_int()``
+  replaces ``explainer.conf_int()``. The old method used the results saved by
+  the explainer's last call, so calling the explainer on new data silently
+  changed the inference for earlier results.
+  ``results.conf_int(...)`` now uses only the values held by ``results``, can
+  be called repeatedly with different settings (e.g. significance levels,
+  groups or margins), and is not affected by later calls. The results also
+  hold the per-sample pseudo outcomes (UEIFs), read with ``get_ueifs_X()`` and
+  ``get_ueifs_Z()``, which group inference uses. **Breaking:**
+  ``explainer.conf_int()``, ``explainer.summary()`` and the deprecated
+  ``explainer.group_importance()`` were removed; replace
+  ``explainer(X); explainer.conf_int(...)`` with
+  ``results = explainer(X); results.conf_int(...)``.
+- **Every explainer computes both averagings**: CPI (apply the loss to each
+  replacement draw, then average) and SCPI (average the counterfactual
+  predictions, then apply the loss) are computed from the same draws in one
+  call, at little extra cost. The getters, ``summary_frame()`` and
+  ``conf_int()`` take ``averaging='cpi'`` (the default) or ``'scpi'``, and
+  the summary table names it (``Method: OTExplainer (CPI)``);
+  ``results.averagings`` lists the averagings held. With the same seed, the
+  values of each averaging equal those of 0.2.1 with ``method='cpi'`` or
+  ``method='scpi'``. **Breaking:** the constructor argument ``method`` was
+  removed (passing it raises ``TypeError``); replace ``method='scpi'`` with
+  ``averaging='scpi'`` in the getters and ``conf_int()``. The explainers and
+  their calls refuse ``averaging``, which they would otherwise ignore.
+- **``ConfIntResults`` holds all inference results**: one value per feature or
+  group is read with the ``get_*()`` methods, and the settings with a single
+  value are in the dictionary ``ci.settings`` (``explainer``, ``averaging``,
+  ``target``, ``alpha``, ``alternative``, ``multitest_method``, ``margin``,
+  ``margin_method``, the rule that set the margin, ``margin_quantile``,
+  ``margin_fraction``, ``var_floor_method``, ``var_floor_c``,
+  ``var_floor_quantile`` and, for
+  groups, ``threshold_null``). **Breaking:** replace
+  ``get_groups()`` with ``names``, and ``get_alternative()``,
+  ``get_multitest_method()``, ``get_margin()``, ``get_margin_method()`` and
+  the attributes ``alpha`` and ``target`` with ``ci.settings[...]``.
+- **``ci.summary()`` formats the results of ``conf_int()``** without computing
+  them again: ``print(results.conf_int(...).summary())`` shows the table,
+  ``as_text()``, ``as_latex()`` and ``as_html()`` export it, and Jupyter
+  displays it as HTML. ``ci.summary().settings`` and ``ci.summary().table``
+  give the settings and the results behind the table. It replaces ``explainer.summary(...)``, which printed
+  the table, or returned it as a string with ``print_output=False``.
+- **Breaking:** ``to_frame()`` of both result objects was renamed
+  ``summary_frame()``, as in statsmodels.
+- **Breaking:** the arrays returned by the getters of both result objects
+  are read-only, so that a result cannot be changed after it is created; use
+  ``np.array(results.get_phi_X())`` for a writable copy. The explainer
+  attributes ``ueifs_X`` and ``ueifs_Z`` were removed; use
+  ``results.get_ueifs_X()`` and ``results.get_ueifs_Z()``. ``ConfIntResults``
+  is created by ``results.conf_int()``; its
+  constructor now takes ``(data, settings)`` instead of
+  ``(data, alpha=, target=)``.
+- **Breaking:** ``ExplanationResults.importance()`` and ``top_features()`` were
+  removed; use ``get_phi_X()`` or ``get_phi_Z()``, and
+  ``summary_frame(sort=True)`` for the features ordered by importance.
+- **Inference output states its null hypothesis**: ``conf_int()`` tests
+  ``H0: phi <= m`` and its intervals are for ``phi``, but the output did not
+  show ``m`` beside them, so an interval above 0 with ``p = 0.5`` looked
+  contradictory when ``m`` was chosen from the estimates. The summary table
+  now states ``H0``, the value of ``m`` and the rule that set it, and the
+  decision rule; it gives the z-statistic against ``m`` and marks with
+  ``(m)`` the unit whose estimate is ``m`` under the gap rule (its
+  z-statistic is 0). The printed ``ConfIntResults`` states ``H0`` too.
+- **Relative margin by default**: ``conf_int()`` now tests
+  ``H0: phi_u <= c * total`` (``margin_method='relative'``,
+  ``margin_fraction=0.01``): a unit is significant when it carries more than
+  1% of the total importance, the sum of the estimates of all features with
+  negative estimates set to zero. The test is the Wald test of the contrast
+  ``psi_u - c * psi_total`` of the per-observation contributions, so its
+  standard error includes the sampling error of ``m``, and its null boundary
+  lies away from zero, where the influence function does not degenerate.
+  It replaces the automatic margin chosen from the estimates, which could be
+  the estimate of a tested unit (``z = 0``, ``p = 0.5`` despite an interval
+  above 0). **Breaking:** default decisions change; pass
+  ``margin_method='auto'`` and ``var_floor_method='mixture'`` for the
+  0.2.1 defaults.
+- **Variance floor only where needed**: the new default
+  ``var_floor_method='auto'`` uses no floor with the relative margin and the
+  mixture floor with the other margins; ``'none'`` turns the floor off. When
+  the total importance is not significantly positive at level ``alpha``, the
+  relative margin is itself near zero, so ``'auto'`` uses the mixture floor
+  there too and the summary says so.
+- The user guide and FAQ examples of the variance floor used argument names
+  that do not exist (``variance_floor_q``, ``variance_floor_method``); they
+  now use ``var_floor_quantile`` and ``var_floor_method``.
+- A nonzero ``margin`` with a ``margin_method`` other than ``'fixed'`` is
+  ignored, as before, but now raises a ``UserWarning`` that says so.
+- One-sided (``'greater'``) p-values use the normal survival function, so
+  they stay accurate far in the tail instead of rounding to 0.
+
+### Removed
+- **``Crossfitting``**: the wrapper refitted the model and the resampling
+  pool in each fold but fitted the transformation on all rows, so it was not
+  full cross-fitting. It is replaced by ``CrossFitExplainer`` (see Added).
+  **Breaking:** ``fdfi.Crossfitting`` and ``fdfi.explainers.Crossfitting``
+  no longer exist.
+
+### Added
+- Numeric DataFrames and aligned response Series for OT, EOT and Flow. Feature names follow each result into tables, summaries and
+  plots. Bound predictors with ``feature_names_in_`` receive named
+  inputs. Set ``model_input="dataframe"`` for a name-dependent wrapper.
+- A runnable example in ``examples/held_out.py`` separates model training,
+  transformation fitting and evaluation, with and without responses.
+- Input checks for feature schemas, responses, predictions, settings, losses,
+  inference groups and plots. Reordered columns and misaligned response indices
+  now raise errors. Overlapping groups and one-sided intervals remain supported.
+  Plots still accept missing feature values and contributions, as before.
+- ``import fdfi`` makes ``fdfi.inference`` available.
+- ``CrossFitExplainer(estimator, explainer_class=OTExplainer, cv=5)``: in
+  each fold it fits a clone of the estimator and builds the explainer
+  (transformation and resampling pool) on the training rows, with its own
+  random stream (or a seed per fold), and explains the held-out rows. Its
+  results hold both averagings for all rows, and ``conf_int()`` uses the
+  cross-fitted scale ``sqrt(n (K - 1) / K)``. The test sets must partition
+  the rows. A binary classifier is explained through
+  ``predict_proba(X)[:, 1]``, compared by the loss with the indicator of
+  its second class (any numeric label coding). Latent-space results are kept only when the
+  latent coordinates agree across folds (OT, EOT, or Flow with a shared
+  ``flow_model``). OT and EOT warn when a training fold has no more rows than
+  features.
+- Groups in ``conf_int()`` can name their features:
+  ``groups={"vitals": ["LB", "AC"]}``, also mixed with column indices
+  (integers are always positions). A
+  vector of group labels may be a list or a pandas Series indexed by the
+  feature names, and a membership frame indexed by the feature names is
+  aligned by name in any order; an index ``0..d-1`` that is also the integer
+  feature names in another order is refused as ambiguous. With
+  ``target="Z"``, groups use the latent
+  labels ``Z0``, ``Z1``, ... or positions, not feature names, since latent
+  coordinates are not paired one to one with features.
+- ``latent_names`` keyword of the explainers and ``CrossFitExplainer``:
+  labels of the latent coordinates in results, latent-space groups and the
+  diagnostics plot.
+- ``waterfall_plot(results, row=...)`` accepts a label of the evaluation
+  index as well as a position; ``summary_bar()`` accepts the result of
+  ``conf_int()``.
+- ``force_plot(base_value, results, row=...)`` plots one observation, selected
+  as in ``waterfall_plot``; without ``row`` it still averages over the rows,
+  but feature values for its labels now require ``row``, so that one
+  observation's values no longer label the averaged contributions. A ``row``
+  given with a single vector of contributions raises an error instead of being
+  ignored.
+- ``OTExplainer``, ``EOTExplainer``, ``FlowExplainer`` and
+  ``CrossFitExplainer`` are available from the top-level package
+  (``from fdfi import OTExplainer``) as well as from ``fdfi.explainers``.
+- ``fdfi.inference`` holds the Wald inference behind ``results.conf_int()``.
+  ``ExplanationResults.from_contributions(ueifs, n_folds=K)`` turns
+  per-observation contributions computed outside the explainers, for example
+  by another importance method, into results whose ``conf_int()`` applies
+  the same tests.
+
+### Fixed
+- A unit with zero standard error has an infinite z-score, with the sign of its
+  distance from the margin, and is ranked by it. It had z = 0, the value of a
+  unit at the margin.
+- ``sampling_method='permutation'`` with one explained row, and ``'condperm'``
+  with the default permuter and no more rows than features, raise an error; the
+  counterfactuals equalled the rows, so every score was zero.
+- ``diagnose(X_orig=...)`` refuses a frame with other columns or another order.
+- Explainers copy their background data, so that editing the caller's array
+  later does not change the scores.
+- ``FlowExplainer.fit_flow(X)`` refuses data whose features differ from those
+  of the explainer, and an array keeps the known feature names.
+- ``ci.summary()`` and ``confidence_interval_plot(ci)`` on a
+  ``ConfIntResults`` built without the settings of ``conf_int()`` raise a
+  ``ValueError`` naming the missing settings instead of a ``KeyError``
+  (``margin_fraction`` is needed only for the relative margin, and
+  ``explainer`` is optional).
+- An explainer with ``loss="zero_one"`` and no ``y`` raises a ``ValueError``
+  saying that the loss needs the observed labels; label-free importance is not
+  meaningful for this discontinuous loss.
+- Check evaluation row labels before pairing contributions with feature
+  frames.
+- Reject missing or duplicate feature names, invalid Brier probabilities and
+  nonbinary zero-one labels. Preserve soft probability references for
+  Brier and log loss.
+- Avoid integer wraparound in regression losses and handle reversed
+  feature matrices when converting to PyTorch tensors.
+- ``FlowExplainer.set_flow()`` and ``fit_flow()`` no longer re-encode the
+  data for diagnostics when ``compute_diagnostics=False``.
+- The flow Jacobian no longer triggers PyTorch's warning about converting a
+  tensor that requires grad; the values are unchanged.
+- The ``TwoComponentMixture`` docstring no longer raises a ``SyntaxWarning``
+  (invalid escape sequence) when ``fdfi.utils`` is first compiled.
+- ``as_latex()`` escapes a backslash in a label as ``\textbackslash{}``
+  (its braces were escaped as well), as well as ``<``, ``>`` and ``|``, which
+  print as other characters in the default font encoding, and ``[`` and ``*``,
+  which LaTeX read as options of a line break at the start of a row.
+
+### Replication
+- The benchmark cross-fits DFI-OT, DFI-EOT and FDFI with
+  ``CrossFitExplainer`` (one seed per fold, the auxiliary flow passed as
+  ``flow_model``; one call gives both averagings, and its recorded time
+  includes the fold forests) and computes the tests of every method with
+  ``ExplanationResults.from_contributions(...).conf_int()`` (fixed
+  margin 0, one-sided, fixed variance floor of Appendix B) instead of its own
+  function, and sets the FDFI resampling pool with ``set_flow()``; the numbers
+  are unchanged. The forests are fitted in parallel (with the shard's
+  threads in ``rerun_parallel.py``) and predict serially.
+- The FDFI rows of the benchmark (Figures 1 and B.1) and the DFI-OT, DFI-EOT
+  and FDFI times of Figure 2 were recomputed with fdfi 0.3.0 and Python
+  3.13.18 on the machine of the reported results, whose GPU software had
+  changed since the earlier run. The AUC, power and Type-I error of FDFI are
+  unchanged; the mean times are 2-14% lower.
+- The bootstrap intervals of the benchmark summaries (the shaded bands of
+  Figures 1 and B.1) now all use one fixed seed. Each interval had a seed set
+  by the position of its rows in the results table, so ``run_benchmark.py
+  --rerun`` and ``rerun_parallel.py``, which collect the rows in different
+  orders, gave slightly different bands. The intervals were recomputed from the
+  saved results; the band edges move by at most 0.012, and the curves are
+  unchanged.
+- ``rerun_parallel.py``: ``benchmark --families`` and ``runtime --methods``
+  run only the given methods. ``merge`` keeps the order and the exact values of
+  the rows it does not replace.
+- ``case_studies.py`` no longer suppresses warnings. Both case studies keep
+  their data in pandas data frames (case study 1 explains ``rf.predict``),
+  so feature names reach the results, tables and plots without being passed
+  again, and their feature groups are matched by feature name.
+- The replication README states that the simulated covariates, drawn with
+  NumPy's ``multivariate_normal``, are reproduced exactly on Linux x86-64 (the
+  platform of the reported results) and differ on other platforms.
+- The replication environment uses Python 3.13.18 instead of 3.10.19, with
+  the same versions of all other packages. ``requirements-lock.txt`` lists the
+  environment in which the case studies and the benchmark were rerun with it
+  on the machine of the reported results.
+- The bundled source archive is ``fdfi-0.3.0.tar.gz``, whose interface the
+  scripts use; the shipped simulation results were computed with fdfi 0.2.1
+  (FDFI and the times of OT, EOT and FDFI with 0.3.0), and 0.3.0 gives the
+  same benchmark numbers.
+
+### Supported Python versions
+- fdfi requires Python 3.11 or later (Python 3.8, 3.9 and 3.10 have reached end
+  of life); the tests run on Python 3.11 to 3.14.
+
 ## [0.2.1] - 2026-11-29
 ### Fixed
 - **Gaussian EOT coupling**: ``EOTExplainer`` used the scale

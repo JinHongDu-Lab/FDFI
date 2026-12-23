@@ -1,7 +1,7 @@
 # FDFI - Flow-Disentangled Feature Importance
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Python 3.8+](https://img.shields.io/badge/python-3.8+-blue.svg)](https://www.python.org/downloads/)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![PyPI](https://img.shields.io/pypi/v/fdfi?label=pypi&color=orange)](https://pypi.org/project/fdfi)
 [![PyPI Downloads](https://static.pepy.tech/personalized-badge/fdfi?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=BRIGHTGREEN&left_text=downloads)](https://pepy.tech/projects/fdfi)
 [![Documentation](https://readthedocs.org/projects/fdfi/badge/?version=latest)](https://fdfi.readthedocs.io/en/latest/)
@@ -10,7 +10,7 @@ A Python library for computing feature importance using disentangled methods, in
 
 📖 **[Read the documentation](https://fdfi.readthedocs.io/en/latest/)**
 
-Current version: `0.2.1`
+Current version: `0.3.0`
 
 ## Overview
 
@@ -20,7 +20,7 @@ FDFI (Flow-Disentangled Feature Importance) is a Python module that provides int
 
 - 🎯 **Three explainer variants**, all model-agnostic and sharing one API:
   `OTExplainer` (Gaussian OT), `EOTExplainer` (a Gaussian approximation to entropic OT), and `FlowExplainer` (flow matching)
-- 🔁 **Cross-fitted inference**: `Crossfitting` wraps any variant for valid standard errors at small sample sizes
+- 🔁 **Cross-fitted inference**: `CrossFitExplainer` fits the model, the transformation and the resampling pool in each fold
 - 📊 **Rich Visualizations**: Summary, waterfall, force, and dependence plots
 - 🔧 **Easy to Use**: Simple API similar to SHAP
 - 🧪 **Statistical Inference**: Confidence intervals and multiple testing correction (FDR/FWER)
@@ -52,6 +52,40 @@ pip install -e ".[dev]"
 pip install -e ".[flow]"
 ```
 
+## Named inputs and held-out evaluation
+
+The development version accepts numeric pandas DataFrames and a response Series.
+Use predictor training rows to fit the model, a background sample to fit the
+transformation and evaluation rows to measure importance on unseen observations.
+The samples can differ in size. Keeping the reference fixed makes it possible
+to compare cohorts. A split alone does not guarantee valid inference.
+
+```python
+# After fitting rf on X_train and y_train
+from fdfi.explainers import OTExplainer
+from fdfi.plots import summary_bar
+
+explainer = OTExplainer(rf.predict, data=X_background, nsamples=20, random_state=0)
+results = explainer(X_eval, y=y_eval)
+ci = results.conf_int()
+print(ci.summary())
+print(ci.summary().table.to_csv())
+summary_bar(results, show=False)
+```
+
+Use unique, nonmissing column names in the same order and matching response
+indices. When plotting a result with its evaluation frame, keep the row
+labels in the original order.
+Arrays are positional. A bound predictor with `feature_names_in_` receives
+named frames. For a custom wrapper that needs columns, use a named background
+and `model_input="dataframe"`. Other callables receive arrays by default.
+
+The [complete example](examples/held_out.py) creates the data, fits the model
+and runs both response-aware and label-free explanations. From the installed
+checkout, run `python examples/held_out.py` for OT and EOT, or add `--flow` with
+the flow extra installed. See the [input guide](docs/user_guide/named_inputs.rst)
+for sampling, validation and group rules.
+
 ## Quick Start
 
 ```python
@@ -74,22 +108,33 @@ results = explainer(X_test)
 print(results)
 phi_X = results.get_phi_X()
 se_X = results.get_se_X()
-# With pandas installed: results.to_frame(sort=True)
+# With pandas installed: results.summary_frame(sort=True)
 
 # Confidence intervals (post-hoc)
-ci = explainer.conf_int(alpha=0.05, target="X", alternative="two-sided")
+ci = results.conf_int(alpha=0.05, target="X", alternative="two-sided")
 lower, upper = ci.get_ci()
 pvalues = ci.get_pvalue()
 
 # With multiple testing correction (e.g., FDR control)
-ci_fdr = explainer.conf_int(multitest_method="fdr_bh")
-explainer.summary(multitest_method="fdr_bh")
+ci_fdr = results.conf_int(multitest_method="fdr_bh")
+ci_fdr.settings["margin"]           # settings of the inference (here the margin m)
+ci_fdr.summary_frame()                   # results as a pandas DataFrame
+print(ci_fdr.summary())             # formatted table
+ci_fdr.summary().settings           # settings behind the table
+ci_fdr.summary().table              # results in the table as a DataFrame
+ci_fdr.summary().as_latex()         # also as_text(), as_html()
 ```
 
+Inference is a method of the results of each call: `results.conf_int()` uses
+only the values held by `results`, so it can be called repeatedly with
+different settings, and calling the explainer on new data returns new results
+without changing earlier ones.
+
 Result objects expose their values through `get_*()` methods, such as
-`results.get_phi_Z()`, `ci.get_score()`, and `ci.get_ranking()`.
-Use `to_frame()` for a pandas table, `top_features()` for the most important
-features, and `significant()` for significant features or groups.
+`results.get_phi_Z()`, `results.get_ueifs_X()` (per-sample pseudo outcomes),
+`ci.get_score()`, and `ci.get_ranking()`.
+Use `summary_frame()` for a pandas table (`results.summary_frame(sort=True)` puts the most
+important features first) and `ci.significant()` for significant features or groups.
 
 ### Visualization
 
@@ -114,19 +159,19 @@ correlation_heatmap(X_background, feature_names, show=False)
 summary_bar(results.get_phi_X(), results.get_se_X(), feature_names, show=False)
 
 # Distribution of per-observation contributions
-summary_plot(explainer.ueifs_X, features=X_test, feature_names=feature_names, show=False)
+summary_plot(results.get_ueifs_X(), features=X_test, feature_names=feature_names, show=False)
 
 # Inference and quality checks
 confidence_interval_plot(ci, feature_names=feature_names, show=False)
-diagnostics_plot(explainer.diagnostics, feature_names=feature_names, show=False)
+diagnostics_plot(explainer.diagnostics, show=False)  # latent coordinates
 ```
 
 ### Confidence-interval defaults
 
 By default, `conf_int()` uses:
 
-- `var_floor_method="mixture"`
-- `margin_method="auto"`: the gap rule is used for fewer than 30 units; otherwise, the mixture rule is used.
+- `margin_method="relative"` with `margin_fraction=0.01`: each unit is tested against `H0: phi <= m`, where `m` is 1% of the total importance (the sum of the estimates of all features). The standard error includes the sampling error of `m`, and the summary table states the null hypothesis and the margin.
+- `var_floor_method="auto"`: no variance floor with the relative margin, whose null is away from zero when the total importance is significantly positive (otherwise the mixture floor), and the mixture floor with the other margins (`"fixed"`, or the exploratory `"gap"`, `"mixture"` and `"auto"`).
 - `threshold_null=True`: used for group-level inference.
 
 This improves stability for weak effects and avoids ad hoc thresholding in many use cases.
@@ -146,7 +191,6 @@ explainer = EOTExplainer(
     epsilon=0.1,                 # or auto_epsilon=True to choose epsilon from the data
     n_eta=10,                    # coupling draws for the latent regression
     sampling_method="resample",  # 'resample', 'permutation', or 'normal'
-    method="cpi",                # 'cpi' or 'scpi'
     loss="squared_error",
 )
 results = explainer(X_test)
@@ -154,7 +198,7 @@ results = explainer(X_test)
 
 ## Flow-DFI with FlowExplainer
 
-`FlowExplainer` learns a nonlinear map by flow matching, supporting both CPI (Conditional Permutation Importance) and SCPI (Sobol-CPI):
+`FlowExplainer` learns a nonlinear map by flow matching. Every explainer computes both averagings of the counterfactual losses, CPI (Conditional Permutation Importance) and SCPI (Sobol-CPI), from the same draws; choose one with `averaging="cpi"` (default) or `"scpi"` in `results.conf_int()` and the getters:
 
 - **CPI**: Half the average per-resample loss difference:
   $\frac12 E_b[L(Y,f(\tilde X_b))-L(Y,f(X))]$.
@@ -170,12 +214,10 @@ $2\,\widehat\phi^{CPI}=\widehat\phi^{SCPI}+\mathrm{Var}_b[f(\tilde X_b)]$.
 ```python
 from fdfi.explainers import FlowExplainer
 
-# Create explainer with CPI (default)
 explainer = FlowExplainer(
     model.predict,
     X_background,
     fit_flow=True,
-    method='cpi',     # 'cpi', 'scpi', or 'both'
     num_steps=200,    # flow training steps
     nsamples=50,      # counterfactual samples
     sampling_method='resample',  # 'resample', 'permutation', 'normal', 'condperm'
@@ -185,8 +227,9 @@ results = explainer(X_test)
 # results.get_phi_Z(): Z-space importance
 # results.get_phi_X(): same as phi_Z (Z-space methods)
 
-# Confidence intervals
-ci = explainer.conf_int(alpha=0.05, target="Z", alternative="two-sided")
+# Confidence intervals, CPI and SCPI
+ci = results.conf_int(alpha=0.05, target="Z", alternative="two-sided")
+ci_scpi = results.conf_int(alpha=0.05, target="Z", averaging="scpi")
 ```
 
 ### Explainer diagnostics
@@ -312,7 +355,7 @@ If you use FDFI in your research, please cite:
   title={FDFI: Python Library for Disentangled Feature Importance},
   author={FDFI Team},
   year={2026},
-  url={https://github.com/jinhongdu-lab/FDFI}
+  url={https://pypi.org/project/fdfi/}
 }
 
 @article{du2025disentangled,

@@ -7,33 +7,34 @@ Overview
 The ``fdfi.explainers`` module provides classes for computing flow-disentangled
 feature importance.  Three explainer variants are implemented —
 ``OTExplainer`` (Gaussian OT), ``EOTExplainer`` (entropic OT), and
-``FlowExplainer`` (normalizing flows) — plus the ``Crossfitting`` wrapper for
-cross-fitted inference.  All three are model-agnostic: they wrap any callable
+``FlowExplainer`` (normalizing flows).  All three are model-agnostic: they wrap any callable
 ``f(X) -> y``, so they apply equally to tree ensembles, linear models, and
 arbitrary black boxes.
+
+Input contract
+--------------
+
+``data`` and evaluation ``X`` accept numeric arrays and pandas DataFrames.
+Their widths must agree. Named columns must match in order. For a Series
+response, match the frame's index. Each result captures its own feature
+names. The ``model_input`` keyword takes ``"auto"`` (default), ``"array"`` or
+``"dataframe"``. See :doc:`../user_guide/named_inputs` for prediction input
+selection, validation and the three-sample example. Latent coordinates are
+labelled ``Z0``, ``Z1``, ... or by the ``latent_names`` keyword, never by
+feature names, since they are not paired one to one with features.
 
 Shared Methods
 --------------
 
 The following methods are available on all working explainer classes
-(``OTExplainer``, ``EOTExplainer``, ``FlowExplainer``, ``Crossfitting``):
+(``OTExplainer``, ``EOTExplainer``, ``FlowExplainer``):
 
 ``__call__(X_test)``
     Compute per-sample UEIFs and aggregate them to ``phi_X`` / ``phi_Z`` plus
     standard errors. Returns an ``ExplanationResults`` with
-    ``get_*()`` accessors, ``importance()``, ``to_frame()`` and ``top_features()``;
-    also stores ``explainer.ueifs_X`` and ``explainer.ueifs_Z``.
-
-``conf_int(alpha=0.05, alternative='two-sided', margin=0.0, multitest_method=None, ...)``
-    Compute confidence intervals and p-values from the stored UEIFs. Returns
-    a ``ConfIntResults`` with ``get_*()`` accessors, ``to_frame()`` and
-    ``significant()`` methods. See
-    :doc:`../user_guide/statistical_inference` for detailed usage.
-
-``summary(alpha=0.05, print_output=True, **kwargs)``
-    Print a tabular summary of feature importances, standard errors, and
-    significance, returning ``None``. Returns the table as a string only when
-    ``print_output=False``.
+    ``get_*()`` accessors, ``summary_frame()``, the per-sample UEIFs
+    (``get_ueifs_X()``, ``get_ueifs_Z()``), and the inference method
+    ``conf_int()`` described below.
 
 ``diagnose(X_orig=None, Z_full=None, report_title='')``
     (Re-)compute latent independence (dCor) and distribution fidelity (MMD)
@@ -42,14 +43,62 @@ The following methods are available on all working explainer classes
 Result objects
 --------------
 
+Inference is a method of the results of each call, so results from
+different calls are analysed separately, and one result can be analysed
+with different settings:
+
+.. code-block:: python
+
+   r1 = explainer(X1, y=y1)
+   r2 = explainer(X2, y=y2)               # r1 is unchanged
+
+   r1.conf_int().get_score()
+   r1.conf_int(alpha=0.1, alternative="greater")
+   r1.conf_int(groups={"x0x1": [0, 1], "x2": [2]})
+   print(r2.conf_int(multitest_method="fdr_bh").summary())
+
+``results.conf_int(alpha=0.05, alternative='two-sided', margin_method='relative', margin_fraction=0.01, multitest_method=None, ...)``
+    Compute confidence intervals and p-values from the estimates and
+    per-sample UEIFs held by ``results``. Returns a ``ConfIntResults`` with
+    ``get_*()`` accessors, ``summary_frame()`` and ``significant()`` methods, and
+    the settings used in the dictionary ``settings``. See
+    :doc:`../user_guide/statistical_inference` for detailed usage.
+
+``ci.summary()``
+    Return the results ``ci`` of ``conf_int()`` as a formatted table, without
+    computing them again. ``print()`` shows the importances, standard errors,
+    intervals and tests, and ``as_text()``, ``as_latex()`` and ``as_html()``
+    export the table. ``ci.summary().settings`` is the dictionary of settings,
+    and ``ci.summary().table`` the results as a pandas data frame.
+
 Result containers are plain classes. Read values through methods such as
 ``results.get_phi_X()``, ``results.get_se_Z()``, ``ci.get_score()`` and
-``ci.get_pvalue()``. ``ci.get_ci()`` returns the ``(lower, upper)`` arrays.
-For FlowExplainer with ``method='both'``, use ``get_phi_X_scpi()`` and the
-other ``get_*_scpi()`` methods for SCPI results. ``get_groups()``,
-``get_pvalue_adj()`` and ``get_multitest_method()`` return ``None`` when
-not applicable. Other getters raise ``KeyError`` for unavailable fields.
-Calling ``to_frame()`` requires pandas, imported only when this method is used.
+``ci.get_pvalue()``. ``ci.get_ci()`` returns the ``(lower, upper)`` arrays,
+``ci.get_ci_lower()`` and ``ci.get_ci_upper()`` one of them.
+Every explainer scores the counterfactual predictions with both averagings
+over the replacement draws, from the same draws: ``'cpi'`` applies the loss
+to each draw and averages (normalized CPI), and ``'scpi'`` averages the
+counterfactual predictions and then applies the loss (Sobol-CPI). The
+getters, ``summary_frame()`` and ``conf_int()`` take ``averaging='cpi'``
+(the default) or ``'scpi'``:
+
+.. code-block:: python
+
+   results = explainer(X_test, y=y_test)
+   results.get_phi_X(), results.get_phi_X(averaging="scpi")
+   results.conf_int(alternative="greater")                     # CPI
+   results.conf_int(alternative="greater", averaging="scpi")   # SCPI
+
+``ci.names`` lists original labels (or indices), latent coordinates or group names. ``ci.settings`` holds
+the settings with a single value: ``explainer``, ``averaging``, ``target``,
+``alpha``, ``alternative``, ``multitest_method``, ``margin``,
+``margin_method`` (the rule that set the margin), ``margin_quantile``,
+``margin_fraction``, ``var_floor_method``, ``var_floor_c``,
+``var_floor_quantile`` and
+``threshold_null`` (``None`` without ``groups``). ``ci.get_pvalue_adj()``
+returns ``None`` without multiple testing. Other getters raise ``KeyError``
+for unavailable fields.
+Calling ``summary_frame()`` requires pandas. Export CSV with ``ci.summary().table.to_csv()``.
 
 .. autoclass:: fdfi.results.ExplanationResults
    :members:
@@ -59,13 +108,16 @@ Calling ``to_frame()`` requires pandas, imported only when this method is used.
    :members:
    :show-inheritance:
 
+.. autoclass:: fdfi.results.FeatureImportanceSummary
+   :members:
+
 Loss Functions
 --------------
 
 The importance score is defined through a per-sample loss ``L(y_true, y_pred)``.
-All working explainers accept a ``loss`` argument (default: squared error) and a
-``method`` argument (``'cpi'`` or ``'scpi'``) selecting the resampling
-functional defined below.
+All working explainers accept a ``loss`` argument (default: squared error). They
+compute both resampling functionals defined below, CPI and SCPI; choose one with
+the ``averaging`` argument of ``results.conf_int()`` and of the getters.
 
 - **Regression losses:** ``'squared_error'`` (``'l2'``/``'mse'``),
   ``'absolute_error'`` (``'l1'``/``'mae'``), ``'huber'``, ``'pinball'``.
@@ -77,7 +129,9 @@ Passing true labels ``y`` at call time (``explainer(X_test, y=y_test)``) uses th
 loss-difference (DFI) form. If ``y`` is omitted, a label-free form referencing the
 model's own prediction is used (prediction shift for regression losses; a Bregman
 divergence such as KL for proper scoring rules). Non-proper losses like
-``'zero_one'`` should be used with ``y``.
+``'zero_one'`` requires ``y``. Both Brier and log loss accept
+soft probability references for label-free divergence. The direct
+``zero_one`` function requires binary labels and thresholds finite scores.
 
 .. code-block:: python
 
@@ -135,7 +189,7 @@ point for most use cases.
    print("Standard errors:", results.get_se_X())
 
    # Compute confidence intervals with FDR control (Benjamini-Hochberg)
-   ci = explainer.conf_int(multitest_method='fdr_bh', alpha=0.05)
+   ci = results.conf_int(multitest_method='fdr_bh', alpha=0.05)
    print("Significant features after FDR control:", ci.significant())
    print("Adjusted p-values:", ci.get_pvalue_adj())
 
@@ -162,7 +216,6 @@ epsilon and the CPI or SCPI scores.
        X_background,
        auto_epsilon=True,           # Adaptive regularization
        n_eta=10,                    # Coupling draws for the latent regression
-       method="scpi",               # One coupling draw per replicate
    )
    results = explainer(X_test)
 
@@ -217,7 +270,7 @@ package's CPI.
    :special-members: __init__, __call__
    :show-inheritance:
 
-**Example with CPI (default):**
+**Example:**
 
 .. code-block:: python
 
@@ -227,7 +280,6 @@ package's CPI.
        model.predict,
        X_background,
        fit_flow=True,           # Fit normalizing flow during init
-       method='cpi',            # CPI (default)
        num_steps=200,           # Flow training iterations
        nsamples=50,             # Monte Carlo samples
        random_state=42,
@@ -235,26 +287,8 @@ package's CPI.
    results = explainer(X_test)
 
    print("Z-space importance (CPI):", results.get_phi_Z())
-   print("Confidence intervals:")
-   ci = explainer.conf_int(alpha=0.05, target="Z")
-
-**Example with SCPI (Sobol-CPI):**
-
-.. code-block:: python
-
-   from fdfi.explainers import FlowExplainer
-
-   explainer = FlowExplainer(
-       model.predict,
-       X_background,
-       fit_flow=True,
-       method='scpi',           # SCPI (Sobol-CPI)
-       num_steps=200,
-       nsamples=50,
-   )
-   results = explainer(X_test)
-
-   print("Importance (SCPI):", results.get_phi_Z())
+   print("Z-space importance (SCPI):", results.get_phi_Z(averaging="scpi"))
+   ci = results.conf_int(alpha=0.05, target="Z")
 
 **Using external flow models:**
 
@@ -281,81 +315,31 @@ DFIExplainer Alias
 
    Alias for :class:`OTExplainer`.
 
-Cross-Fitting (Crossfitting)
-----------------------------
+Cross-Fitted Inference (CrossFitExplainer)
+------------------------------------------
 
-The ``Crossfitting`` class wraps any of the above explainers and performs
-K-fold cross-fitting so that the disentanglement map is never evaluated on
-its own training data.  This yields valid standard errors and confidence
-intervals even when the sample size is small.
+``CrossFitExplainer`` fits the model, the transformation and the
+resampling pool on the training rows of each fold and explains the held-out
+rows; see :ref:`cross-fitting`.
 
-.. autoclass:: fdfi.explainers.Crossfitting
+.. autoclass:: fdfi.explainers.CrossFitExplainer
    :members:
-   :special-members: __init__, __call__
-   :show-inheritance:
-
-**Example — cross-fitted OTExplainer (default KFold):**
-
-.. code-block:: python
-
-   from fdfi.explainers import Crossfitting, OTExplainer
-
-   cf = Crossfitting(
-       model.predict,
-       data=X_background,
-       explainer_class=OTExplainer,
-       cv=5,                    # 5-fold KFold (default)
-       nsamples=50,
-       random_state=42,
-   )
-   results = cf()               # cross-fit on X_background
-   ci = cf.conf_int(alpha=0.05)
-   cf.summary()
-
-**Example — using a custom sklearn splitter:**
-
-.. code-block:: python
-
-   from sklearn.model_selection import StratifiedKFold, ShuffleSplit
-   from fdfi.explainers import Crossfitting, EOTExplainer
-
-   # Stratified K-Fold (preserves class balance)
-   cf = Crossfitting(
-       model.predict, X_background,
-       explainer_class=EOTExplainer,
-       cv=StratifiedKFold(n_splits=5, shuffle=True, random_state=0),
-       y=y_train,               # required for stratification
-       nsamples=50,
-   )
-   results = cf()
-
-   # ShuffleSplit (random train/test splits)
-   cf = Crossfitting(
-       model.predict, X_background,
-       explainer_class=OTExplainer,
-       cv=ShuffleSplit(n_splits=10, test_size=0.2, random_state=0),
-   )
-   results = cf()
-
-**Ensemble prediction on new data:**
-
-.. code-block:: python
-
-   # After cross-fitting, predict on unseen data
-   results_new = cf(X_test)     # averages across all fold explainers
+   :special-members: __call__
 
 Group Importance
 ----------------
 
-All explainer classes support group-level feature importance via the
-``groups`` argument in ``conf_int()``. After running an explainer (so that
-per-sample UEIFs are available), call ``conf_int(groups=...)`` to obtain
-group-level importance, standard errors, and p-values.
+The results of all explainer classes support group-level feature importance
+via the ``groups`` argument of ``results.conf_int()``, which aggregates the
+per-sample UEIFs held by the results to group-level importance, standard
+errors, and p-values.
 
 Groups can be specified as:
 
-- A ``dict`` mapping group names to lists of feature indices.
-- A 1-D ``numpy`` array of group labels (one per feature).
+- A ``dict`` mapping group names to lists of feature indices or feature
+  names.
+- A vector of group labels, one per feature: a ``numpy`` array or a list
+  in feature order, or a ``pandas.Series`` indexed by the feature names.
 - A binary ``pandas.DataFrame`` (features × groups) — features may belong
   to multiple groups.
 
@@ -366,13 +350,13 @@ Groups can be specified as:
    from fdfi.explainers import OTExplainer
 
    explainer = OTExplainer(model.predict, X_background, nsamples=50)
-   explainer(X_test)
+   results = explainer(X_test)
 
    groups = {"signal": [0, 1, 2], "noise": [3, 4, 5, 6, 7, 8, 9]}
-   res = explainer.conf_int(groups=groups)
+   res = results.conf_int(groups=groups)
 
    for name, imp, se, p in zip(
-       res.get_groups(), res.get_score(), res.get_se(), res.get_pvalue()
+       res.names, res.get_score(), res.get_se(), res.get_pvalue()
    ):
        print(f"{name}: importance={imp:.4f}  se={se:.4f}  p={p:.4f}")
 
@@ -388,14 +372,5 @@ Groups can be specified as:
        "group_B": [0, 1, 1, 0, 0],   # feature 1 in both A and B
        "group_C": [0, 0, 0, 1, 1],
    })
-   res = explainer.conf_int(groups=df_groups)
+   res = results.conf_int(groups=df_groups)
 
-**Example — with Crossfitting:**
-
-.. code-block:: python
-
-   from fdfi.explainers import Crossfitting, OTExplainer
-
-   cf = Crossfitting(model.predict, X_background, cv=5, nsamples=50)
-   cf()  # cross-fit first
-   res = cf.conf_int(groups={"signal": [0, 1, 2], "noise": [3, 4]})

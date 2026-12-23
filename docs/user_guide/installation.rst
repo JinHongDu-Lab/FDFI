@@ -11,7 +11,7 @@ Create and activate a conda environment:
 
 .. code-block:: bash
 
-   conda create -n fdfi python=3.10
+   conda create -n fdfi python=3.13
    conda activate fdfi
 
 Then install FDFI:
@@ -81,7 +81,7 @@ Requirements
 
 **Core requirements:**
 
-- Python >= 3.8
+- Python >= 3.11
 - NumPy >= 1.20.0
 - SciPy >= 1.7.0
 

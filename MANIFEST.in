@@ -1,6 +1,7 @@
 include README.md
 include LICENSE
 include pyproject.toml
+include examples/held_out.py
 
 recursive-include fdfi *.py
 recursive-include tests *.py

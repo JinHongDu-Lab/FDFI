@@ -5,9 +5,9 @@ FDFI Documentation
    :target: https://opensource.org/licenses/MIT
    :alt: License: MIT
 
-.. image:: https://img.shields.io/badge/python-3.8+-blue.svg
+.. image:: https://img.shields.io/badge/python-3.11+-blue.svg
    :target: https://www.python.org/downloads/
-   :alt: Python 3.8+
+   :alt: Python 3.11+
 
 **FDFI** (Flow-Disentangled Feature Importance) is a Python library for computing
 feature importance using disentangled methods, inspired by SHAP. This package
@@ -21,8 +21,8 @@ Key Features
   :class:`~fdfi.explainers.EOTExplainer` (entropic OT — non-Gaussian and
   mixed-type data), and :class:`~fdfi.explainers.FlowExplainer` (normalizing
   flows — complex non-linear dependence)
-- **Cross-fitted inference**: :class:`~fdfi.explainers.Crossfitting` wraps any
-  variant for valid standard errors at small sample sizes
+- **Cross-fitted inference**: :class:`~fdfi.explainers.CrossFitExplainer`
+  fits the model, the transformation and the resampling pool in each fold
 - **Shared Diagnostics**: Latent independence (dCor) and distribution fidelity (MMD) checks for OT/EOT/Flow
 - **Visualization**: Summary, waterfall, force, dependence, CI, and diagnostics plots
 - **Statistical Inference**: Confidence intervals, one-sided tests, FDR correction, and group-level importance
@@ -58,7 +58,7 @@ Quick Example
    results = explainer(X_test)
 
    # Confidence intervals (one-sided, with FDR correction)
-   ci = explainer.conf_int(alpha=0.05, alternative="greater", multitest_method="fdr_bh")
+   ci = results.conf_int(alpha=0.05, alternative="greater", multitest_method="fdr_bh")
 
    feature_names = [f"X{i}" for i in range(X_background.shape[1])]
    summary_bar(results.get_phi_X(), results.get_se_X(), feature_names, show=False)
@@ -82,6 +82,7 @@ Installation
 
    user_guide/installation
    user_guide/concepts
+   user_guide/named_inputs
    user_guide/choosing_explainer
    user_guide/interpreting_results
    user_guide/statistical_inference

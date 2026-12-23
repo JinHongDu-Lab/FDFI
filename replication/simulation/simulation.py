@@ -17,7 +17,6 @@ import time
 from pathlib import Path
 import numpy as np
 import pandas as pd
-from scipy.stats import norm
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LassoLarsIC
 from sklearn.metrics import r2_score, roc_auc_score
@@ -26,7 +25,8 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.utils import shuffle
 
-from fdfi.explainers import EOTExplainer, FlowExplainer, OTExplainer
+from fdfi.explainers import CrossFitExplainer, EOTExplainer, FlowExplainer, OTExplainer
+from fdfi.results import ExplanationResults
 
 
 DESIGN_STATUS = "REFERENCE_EXPERIMENT_1_SPECIFICATION"
@@ -387,9 +387,25 @@ def _feature_rows(
     ]
 
 
+class _Forest(RandomForestRegressor):
+    """A random forest fitted in parallel that predicts serially.
+
+    Serial prediction sums the trees in a fixed order, so predictions do not
+    depend on thread scheduling, and it avoids joblib overhead on repeated
+    small predicts. The trees, and hence the predictions, are those of
+    ``RandomForestRegressor`` with the same settings.
+    """
+
+    def fit(self, X, y, sample_weight=None):
+        # Fit with the configured n_jobs, then predict serially.
+        super().fit(X, y, sample_weight=sample_weight)
+        self.set_params(n_jobs=1)
+        return self
+
+
 def _make_predictor(seed: int, n_estimators: int) -> RandomForestRegressor:
-    """Return a predictor configured for parallel fitting."""
-    return RandomForestRegressor(
+    """Return an unfitted predictor, fitted in parallel and predicting serially."""
+    return _Forest(
         n_estimators=n_estimators,
         max_depth=None,
         min_samples_leaf=5,
@@ -404,10 +420,8 @@ def _fit_predictor(
     seed: int,
     n_estimators: int,
 ) -> RandomForestRegressor:
-    """Fit in parallel, then avoid joblib overhead on repeated small predicts."""
-    predictor = _make_predictor(seed, n_estimators).fit(X, y)
-    predictor.set_params(n_jobs=1)
-    return predictor
+    """Fit a predictor on ``(X, y)``."""
+    return _make_predictor(seed, n_estimators).fit(X, y)
 
 
 def _fit_crossfit_predictors(
@@ -430,36 +444,56 @@ def _fit_crossfit_predictors(
     return folds, float(r2_score(y, prediction))
 
 
-def _reference_inference(
+def _benchmark_inference(
     ueifs: np.ndarray,
     y: np.ndarray,
     n_folds: int = N_FOLDS,
 ) -> dict[str, object]:
-    """Apply the exact Experiment 1 threshold and variance-floor calculation."""
-    ueifs = np.asarray(ueifs, dtype=float).copy()
+    """One-sided tests of H0: phi_j <= 0 with ``results.conf_int()``.
+
+    The pooled held-out contributions of any method become results through
+    ``ExplanationResults.from_contributions(ueifs, n_folds=K)``, and are
+    tested with the ``conf_int()`` method that users call.
+
+    Every feature is its own group, so ``threshold_null`` sets the
+    contributions of a feature with negative mean to zero. The fixed variance
+    floor adds the Appendix B constant
+    ``c = min(sd(Y), Var(Y), Var(Y)^2, Var(Y)^4) / d^2`` to the variance of the
+    contributions: ``conf_int()`` adds ``var_floor_c^2 / n`` to the squared
+    standard error, whose scale is ``n (K - 1) / K`` with K folds.
+
+    The contributions must be finite: ``from_contributions`` raises ``ValueError``
+    otherwise, and the run of that method and seed is then recorded with
+    status ``FAILED``. (The function used for the reported results averaged
+    over the finite entries instead; every reported run has status
+    ``SUCCESS``.)
+    """
+    ueifs = np.asarray(ueifs, dtype=float)
     if ueifs.ndim != 2 or ueifs.shape[0] != len(y):
         raise ValueError("ueifs must have shape (len(y), d)")
-    ueifs[:, np.nanmean(ueifs, axis=0) < 0] = 0.0
-    score = np.nanmean(ueifs, axis=0)
-    variance = np.nanvar(ueifs, axis=0, ddof=1)
-    var_y = float(np.nanvar(y, ddof=1))
-    floor_c = min(np.sqrt(var_y), var_y, var_y**2, var_y**4) / ueifs.shape[1] ** 2
-    sigma = np.sqrt(variance + floor_c) + 1e-9
-    effective_root_n = np.sqrt(len(y))
-    if n_folds > 1:
-        effective_root_n *= np.sqrt((n_folds - 1) / n_folds)
-    se = sigma / effective_root_n
-    zscore = score / se
-    pvalue = norm.sf(zscore)
+    d = ueifs.shape[1]
+    var_y = float(np.var(y, ddof=1))
+    floor_c = min(np.sqrt(var_y), var_y, var_y**2, var_y**4) / d**2
+    fold_scale = n_folds / (n_folds - 1) if n_folds > 1 else 1.0
+    results = ExplanationResults.from_contributions(ueifs, n_folds=n_folds)
+    ci = results.conf_int(
+        alpha=ALPHA,
+        groups=np.arange(d),
+        threshold_null=True,
+        var_floor_method="fixed",
+        var_floor_c=float(np.sqrt(floor_c * fold_scale)),
+        margin=0.0,
+        margin_method="fixed",
+        alternative="greater",
+    )
     return {
-        "score": score,
-        "se": se,
-        "pvalue": pvalue,
-        "reject_null": pvalue < ALPHA,
-        "margin": 0.0,
-        "margin_method": "fixed",
+        "score": ci.get_score(),
+        "se": ci.get_se(),
+        "pvalue": ci.get_pvalue(),
+        "reject_null": ci.get_reject_null(),
+        "margin": ci.settings["margin"],
+        "margin_method": ci.settings["margin_method"],
         "variance_floor_c": floor_c,
-        "ueifs": ueifs,
     }
 
 
@@ -487,7 +521,7 @@ def _crossfit_loco(
             ueifs[test_idx, feature] = (
                 (y[test_idx] - reduced_prediction) ** 2 - base_loss
             )
-    return _reference_inference(ueifs, y)
+    return _benchmark_inference(ueifs, y)
 
 
 def _crossfit_conditional_cpi(
@@ -524,7 +558,7 @@ def _crossfit_conditional_cpi(
                 )
                 losses[draw] = (y_test - full_model.predict(changed)) ** 2
             ueifs[test_idx, feature] = 0.5 * (losses - base_loss).mean(axis=0)
-    return _reference_inference(ueifs, y)
+    return _benchmark_inference(ueifs, y)
 
 
 def _fit_reference_flow(
@@ -557,52 +591,65 @@ def _fit_reference_flow(
 
 def _crossfit_transformed(
     family: str,
-    resampling_version: str,
     X: np.ndarray,
     y: np.ndarray,
-    folds: list[tuple[np.ndarray, np.ndarray, RandomForestRegressor]],
     seed: int,
     nsamples: int,
+    n_estimators: int,
+    n_folds: int = N_FOLDS,
     flow_model=None,
 ) -> dict[str, object]:
-    """Cross-fit an OT, EOT, or Flow explainer and retain held-out UEIFs."""
-    ueifs = np.zeros_like(X, dtype=float)
-    for fold_number, (train_idx, test_idx, predictor) in enumerate(folds):
-        common = {
-            "model": predictor.predict,
-            "data": X[train_idx],
-            "nsamples": nsamples,
-            "random_state": seed + fold_number,
-            "method": resampling_version,
-            "loss": "squared_error",
-            "compute_diagnostics": False,
-        }
-        if family == "DFI-OT":
-            explainer = OTExplainer(**common)
-        elif family == "DFI-EOT":
-            # EOT is a JSS extension, not a method in the original Experiment 1.
-            # Retain the existing manuscript draft epsilon until that extension
-            # receives its own sensitivity analysis.
-            explainer = EOTExplainer(epsilon=0.001, **common)
-        elif family == "FDFI":
-            if flow_model is None:
-                raise ValueError("FDFI requires the shared auxiliary flow model")
-            explainer = FlowExplainer(
-                flow_model=flow_model,
-                fit_flow=False,
-                verbose=False,
-                jacobian_mode="avg_sq",
-                jacobian_n_samples=len(test_idx),
-                **common,
-            )
-            # The reference estimator resamples latent values encoded from the
-            # current training fold while reusing the auxiliary-trained flow.
-            explainer.Z_full = explainer._encode_to_Z(X[train_idx])
-        else:
-            raise ValueError(f"unknown DFI/FDFI family: {family}")
-        explainer(X[test_idx], y=y[test_idx])
-        ueifs[test_idx] = np.asarray(explainer.ueifs_X)
-    return _reference_inference(ueifs, y)
+    """Cross-fit an OT, EOT, or Flow explainer with CrossFitExplainer.
+
+    In each fold of the same shuffled KFold as the baselines, it fits the
+    random forest (the same trees as the baselines' predictor of that fold),
+    the transformation and the resampling pool on the training half, and
+    explains the held-out half; the fold explainers use the seeds
+    ``seed + fold``. Returns the inference of each averaging, keyed by
+    ``"cpi"`` and ``"scpi"``, both from the same draws.
+    """
+    common = {
+        "nsamples": nsamples,
+        "loss": "squared_error",
+        "compute_diagnostics": False,
+    }
+    if family == "DFI-OT":
+        explainer_class = OTExplainer
+    elif family == "DFI-EOT":
+        # EOT is a JSS extension, not a method in the original Experiment 1.
+        # Retain the existing manuscript draft epsilon until that extension
+        # receives its own sensitivity analysis.
+        explainer_class = EOTExplainer
+        common["epsilon"] = 0.001
+    elif family == "FDFI":
+        if flow_model is None:
+            raise ValueError("FDFI requires the shared auxiliary flow model")
+        # The auxiliary-trained flow is shared by the folds; each fold
+        # explainer resamples latent values encoded from its training half.
+        # The squared Jacobian is averaged over all held-out rows.
+        explainer_class = FlowExplainer
+        common.update(
+            flow_model=flow_model,
+            fit_flow=False,
+            verbose=False,
+            jacobian_mode="avg_sq",
+            jacobian_n_samples=len(X),
+        )
+    else:
+        raise ValueError(f"unknown DFI/FDFI family: {family}")
+    explainer = CrossFitExplainer(
+        _make_predictor(seed, n_estimators),
+        explainer_class=explainer_class,
+        cv=KFold(n_splits=n_folds, shuffle=True, random_state=seed),
+        random_state=[seed + fold for fold in range(n_folds)],
+        **common,
+    )
+    results = explainer(X, y)
+    # Both averagings come from the same draws.
+    return {
+        version: _benchmark_inference(np.asarray(results.get_ueifs_X(averaging=version)), y)
+        for version in RESAMPLING_VERSIONS
+    }
 
 
 def _scenarios(cfg: dict[str, object]) -> list[dict[str, object]]:
@@ -618,7 +665,11 @@ def _scenarios(cfg: dict[str, object]) -> list[dict[str, object]]:
 
 
 def _bootstrap_interval(values: np.ndarray, seed: int, draws: int) -> tuple[float, float]:
-    """Percentile bootstrap interval for a mean over independent repetitions."""
+    """Percentile bootstrap interval for a mean over independent repetitions.
+
+    Every interval uses the same fixed seed, so it depends only on the values
+    and not on the order in which the results were collected.
+    """
     values = np.asarray(values, dtype=float)
     if len(values) < 2:
         mean = float(values.mean())
@@ -633,7 +684,7 @@ def summarize(feature_results: pd.DataFrame, bootstrap_draws: int) -> pd.DataFra
     successful = feature_results.loc[feature_results["status"] == "SUCCESS"].copy()
     keys = ["sweep", "n", "rho", "method", "resampling_version"]
     rows: list[dict[str, object]] = []
-    for group_index, (group_keys, frame) in enumerate(successful.groupby(keys, sort=False)):
+    for group_keys, frame in successful.groupby(keys, sort=False):
         per_rep = []
         for repetition, rep_frame in frame.groupby("repetition"):
             active_c1 = rep_frame.loc[rep_frame["truth_group"] == "active_C1"]
@@ -675,9 +726,7 @@ def summarize(feature_results: pd.DataFrame, bootstrap_draws: int) -> pd.DataFra
             "test_r2", "runtime_seconds",
         ):
             values = rep_metrics[metric].to_numpy(dtype=float)
-            lower, upper = _bootstrap_interval(
-                values, MASTER_SEED + group_index * 100 + len(metric), bootstrap_draws
-            )
+            lower, upper = _bootstrap_interval(values, MASTER_SEED, bootstrap_draws)
             output_name = "mean_runtime_seconds" if metric == "runtime_seconds" else metric
             row[output_name] = float(values.mean())
             row[f"{output_name}_ci_lower"] = lower
@@ -923,7 +972,6 @@ def _prepare_runtime_explainers(
             "data": X[train_idx],
             "nsamples": int(cfg["nsamples"]),
             "random_state": seed + fold_number,
-            "method": "cpi",
             "loss": "squared_error",
             "compute_diagnostics": False,
         }
@@ -933,14 +981,13 @@ def _prepare_runtime_explainers(
             explainer = EOTExplainer(epsilon=0.001, **common)
         else:
             explainer = FlowExplainer(
-                flow_model=flow_model,
                 fit_flow=False,
                 verbose=False,
                 jacobian_mode="avg_sq",
                 jacobian_n_samples=len(test_idx),
                 **common,
             )
-            explainer.Z_full = explainer._encode_to_Z(X[train_idx])
+            explainer.set_flow(flow_model)
         prepared.append((test_idx, explainer))
     return prepared
 
@@ -1365,26 +1412,36 @@ def run_experiment(mode: str, results_dir: Path, tables_dir: Path, metadata_dir:
                 flow_runtime = time.perf_counter() - flow_started
 
             for family in FDFI_FAMILIES:
+                # One cross-fitted call gives both averagings from the same
+                # draws; it fits the fold forests itself, so its time includes
+                # them (predictor_runtime is not added).
+                started = time.perf_counter()
+                try:
+                    if family == "FDFI" and flow_error is not None:
+                        raise RuntimeError(
+                            "auxiliary flow training failed"
+                        ) from flow_error
+                    inferences = _crossfit_transformed(
+                        family,
+                        X,
+                        y,
+                        seed,
+                        int(cfg["nsamples"]),
+                        int(cfg["predictor"]["n_estimators"]),
+                        int(cfg["n_folds"]),
+                        flow_model=flow_model,
+                    )
+                    family_error = None
+                except Exception as exc:
+                    inferences, family_error = {}, exc
+                runtime = time.perf_counter() - started
+                if family == "FDFI":
+                    runtime += flow_runtime
                 for version in RESAMPLING_VERSIONS:
-                    started = time.perf_counter()
                     try:
-                        if family == "FDFI" and flow_error is not None:
-                            raise RuntimeError(
-                                "auxiliary flow training failed"
-                            ) from flow_error
-                        inference = _crossfit_transformed(
-                            family,
-                            version,
-                            X,
-                            y,
-                            folds,
-                            seed,
-                            int(cfg["nsamples"]),
-                            flow_model=flow_model,
-                        )
-                        runtime = predictor_runtime + time.perf_counter() - started
-                        if family == "FDFI":
-                            runtime += flow_runtime
+                        if family_error is not None:
+                            raise family_error
+                        inference = inferences[version]
                         scenario_rows.extend(_feature_rows(
                             family, version,
                             np.asarray(inference["score"]),
@@ -1398,7 +1455,7 @@ def run_experiment(mode: str, results_dir: Path, tables_dir: Path, metadata_dir:
                     except Exception as exc:
                         scenario_rows.append(_failure_row(
                             scenario, repetition, seed, family, version, test_r2,
-                            time.perf_counter() - started, exc,
+                            runtime, exc,
                         ))
             computed = pd.DataFrame(
                 scenario_rows, columns=BENCHMARK_RESULT_COLUMNS

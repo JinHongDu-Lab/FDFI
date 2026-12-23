@@ -66,8 +66,7 @@ feature is treated as continuous.  Binary or ordinal features can be included
 as numeric columns, but the Gaussian disentangling map is then only an
 approximation.  Nominal features with several levels should be encoded before
 fitting the model and the explainer; reporting their importance as a group
-(``conf_int(groups=...)`` or ``summary(groups=...)``) aggregates the encoded
-columns.  There is no built-in Gower or mixed-type cost.
+(``conf_int(groups=...)``) aggregates the encoded columns.  There is no built-in Gower or mixed-type cost.
 
 Statistical Inference Questions
 -------------------------------
@@ -80,7 +79,7 @@ Use the ``conf_int()`` method after computing importance:
 .. code-block:: python
 
    results = explainer(X_test)
-   ci = explainer.conf_int(alpha=0.05, alternative="two-sided")
+   ci = results.conf_int(alpha=0.05, alternative="two-sided")
 
    print("Estimates:", ci.get_score())
    print("CI Lower:", ci.get_ci_lower())
@@ -90,43 +89,52 @@ Use the ``conf_int()`` method after computing importance:
 What is the variance floor?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The **variance floor** is a minimum standard error applied to prevent
-confidence intervals from being too narrow for features with very small
-variance. This improves coverage and statistical stability.  A
-:class:`~fdfi.utils.TwoComponentMixture` is fitted to the raw standard errors;
-the upper quantile of the *smaller* (noise) component is used as the floor.
+The **variance floor** is added to the squared standard errors so that tests
+against a margin at or near zero do not overstate the significance of
+features with near-zero importance, whose raw standard errors can be
+spuriously small. With ``var_floor_method='mixture'``, a
+:class:`~fdfi.utils.TwoComponentMixture` is fitted to the raw standard errors
+and the upper quantile of the *smaller* (noise) component is the floor. The
+default relative margin keeps the null away from zero and uses no floor,
+unless the total importance is not significantly positive.
 
 .. code-block:: python
 
-   ci = explainer.conf_int(
-       variance_floor_q=0.90,       # quantile of the noise component (default)
+   ci = results.conf_int(
+       margin_method="fixed", margin=0.0,
+       var_floor_method="mixture",
+       var_floor_quantile=0.90,     # quantile of the noise component
    )
 
 What is the practical margin?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The **margin** is a threshold for practical significance. Instead of testing
-:math:`H_0: \phi_j = 0`, you can test :math:`H_0: \phi_j \leq \delta` where
-:math:`\delta` is a meaningful effect size.
+:math:`H_0: \phi_j = 0`, ``conf_int()`` tests :math:`H_0: \phi_j \leq m`. By
+default :math:`m` is 1% of the total importance (``margin_method='relative'``,
+``margin_fraction=0.01``); a margin on the scale of the importance can be
+fixed instead.
 
 .. code-block:: python
 
-   ci = explainer.conf_int(
+   ci = results.conf_int(margin_fraction=0.05, alternative="greater")  # 5% of the total
+   ci = results.conf_int(
        margin=0.01,  # Only significant if importance > 0.01
+       margin_method="fixed",  # otherwise margin is ignored
        alternative="greater",
    )
 
 How do I run a one-sided test?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Pass ``alternative='greater'`` (or ``'less'``) to :meth:`~fdfi.explainers.Explainer.conf_int`.
+Pass ``alternative='greater'`` (or ``'less'``) to :meth:`~fdfi.results.ExplanationResults.conf_int`.
 The resulting CI has an open bound (``+inf`` or ``-inf``), and
 :func:`~fdfi.plots.confidence_interval_plot` renders it automatically with a
 caret stub.
 
 .. code-block:: python
 
-   ci = explainer.conf_int(alpha=0.05, alternative="greater")
+   ci = results.conf_int(alpha=0.05, alternative="greater")
    from fdfi.plots import confidence_interval_plot
    confidence_interval_plot(ci, feature_names=feature_names)
 
@@ -136,11 +144,11 @@ variance floors, and FDR correction.
 How do I correct for multiple testing?
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Pass ``multitest_method`` to :meth:`~fdfi.explainers.Explainer.conf_int`:
+Pass ``multitest_method`` to :meth:`~fdfi.results.ExplanationResults.conf_int`:
 
 .. code-block:: python
 
-   ci = explainer.conf_int(alpha=0.05, multitest_method="fdr_bh")
+   ci = results.conf_int(alpha=0.05, multitest_method="fdr_bh")
    # ci.get_pvalue_adj() contains Benjamini-Hochberg adjusted p-values
    # ci.get_reject_null() reflects the adjusted decision
 
@@ -173,10 +181,10 @@ Why is EOTExplainer slower than OTExplainer?
 
 Both use closed-form Gaussian maps, but the entropic coupling is random, so
 EOTExplainer averages the model over draws from the coupling.  For the squared
-error ``method="cpi"`` costs about twice as many model evaluations as
-OTExplainer, and ``n_eta`` times as many for other losses.
-``method="scpi"`` uses one draw per counterfactual replicate and costs about
-the same as OTExplainer.
+error the CPI averaging uses two draws per counterfactual replicate, about
+twice as many model evaluations as OTExplainer, and ``n_eta`` draws for other
+losses. The SCPI averaging reuses the first draw, so computing both adds
+little.
 
 Troubleshooting
 ---------------

@@ -24,8 +24,8 @@ Quick Decision Guide
      - ``FlowExplainer``
      - Learns data distribution via normalizing flow
    * - Small sample / valid inference
-     - ``Crossfitting``
-     - Wraps any explainer with K-fold cross-fitting
+     - ``CrossFitExplainer``
+     - Fits model, transformation and pool per fold
    * - Any black-box model
      - ``OTExplainer``
      - Model-agnostic; needs only a ``f(X) -> y`` callable
@@ -97,17 +97,17 @@ EOTExplainer (Entropic OT)
        data=X_background,
        epsilon=0.1,            # or auto_epsilon=True to choose it from the data
        n_eta=10,               # coupling draws for the latent regression
-       method="cpi",           # or "scpi"
        nsamples=50,            # counterfactual replicates per feature
    )
    results = explainer(X_test)
 
 With ``epsilon > 0`` the latent features are drawn from the coupling and the
 latent regression is a Monte Carlo average of the model over backward draws.
-For the squared error, ``method="cpi"`` uses two draws per counterfactual
+For the squared error, the CPI averaging uses two draws per counterfactual
 replicate and removes the resulting Monte Carlo bias; for other losses it uses
-``n_eta`` draws.  ``method="scpi"`` uses one draw per replicate and evaluates
-the baseline on the same draws, which leaves an ``O(1/nsamples)`` bias.
+``n_eta`` draws.  The SCPI averaging uses the first draw of each replicate and
+evaluates the baseline on the same draws, which leaves an ``O(1/nsamples)``
+bias.
 
 FlowExplainer (Flow-Based DFI)
 ------------------------------
@@ -119,7 +119,7 @@ underlying distribution structure
 
 - Handles complex, multimodal distributions
 - Maps data to Gaussian latent space via learned normalizing flow
-- Supports both CPI and SCPI (Sobol-CPI) methods with different averaging orders
+- Computes both averagings, CPI and SCPI (Sobol-CPI), as every explainer does
 - Flexible flow training and pre-trained model support
 
 **Cons:**
@@ -140,9 +140,6 @@ underlying distribution structure
        # Flow fitting
        fit_flow=True,          # Fit flow during init (or fit later)
        num_steps=200,          # Flow training iterations
-       
-       # Method selection
-       method='cpi',           # 'cpi', 'scpi', or 'both'
        
        # Counterfactual sampling
        nsamples=50,            # Monte Carlo samples per feature
@@ -182,15 +179,16 @@ For squared loss and the same finite draws,
 the two population targets agree under exact disentanglement and Bayes-optimal
 prediction as the number of resamples tends to infinity.
 
-The ``method`` argument (``'cpi'`` or ``'scpi'``) is available on ``OTExplainer``,
-``EOTExplainer``, and ``FlowExplainer``.
+``OTExplainer``, ``EOTExplainer`` and ``FlowExplainer`` compute both in every
+call. Choose one with the ``averaging`` argument (``'cpi'``, the default, or
+``'scpi'``) of ``results.conf_int()`` and of the getters.
 
 **Choosing a loss:**
 
 The importance score is defined through a loss ``L(y_true, y_pred)``. By default
 this is the squared error, so the score is the classic difference of L2
-residuals. The ``loss`` argument (orthogonal to ``method``) selects another
-loss:
+residuals. The ``loss`` argument of the explainers selects another loss, for
+both averagings:
 
 - **Regression:** ``'squared_error'`` (``'l2'``/``'mse'``), ``'absolute_error'``
   (``'l1'``/``'mae'``), ``'huber'``, ``'pinball'`` (``'quantile'``).
@@ -210,7 +208,7 @@ If ``y`` is omitted, a label-free form referencing the model's own prediction is
 used instead: :math:`\operatorname{agg}_b L(\hat{Y}, f(\tilde{X}_b)) - L(\hat{Y}, \hat{Y})`.
 This is the prediction shift for regression losses and a Bregman divergence
 (e.g. KL for log-loss) for proper scoring rules. Non-proper losses such as
-``'zero_one'`` should always be used with ``y``.
+``'zero_one'`` require ``y``; an explainer raises an error without it.
 
 **External flow models:**
 
@@ -248,55 +246,19 @@ explainers:
    print(diag["latent_independence_median"], diag["latent_independence_label"])
    print(diag["distribution_fidelity_mmd"], diag["distribution_fidelity_label"])
 
-Crossfitting (Cross-Fitted Inference)
--------------------------------------
+Cross-Fitted Inference
+----------------------
 
-**Best for:** Small-to-moderate sample sizes where valid confidence intervals
-are critical
-
-**Pros:**
-
-- Eliminates overfitting bias in the disentanglement map
-- Yields valid standard errors and CIs even at small *n*
-- Works with any explainer class (``OTExplainer``, ``EOTExplainer``,
-  ``FlowExplainer``)
-- Supports any scikit-learn cross-validation splitter (``KFold``,
-  ``StratifiedKFold``, ``ShuffleSplit``, ``RepeatedKFold``, ``GroupKFold``,
-  etc.)
-
-**Cons:**
-
-- K× slower than a single explainer (fits one per fold)
-- For ``FlowExplainer`` folds, this means K separate flow trainings
-
-**Key options:**
-
-.. code-block:: python
-
-   from fdfi.explainers import Crossfitting, OTExplainer
-   from sklearn.model_selection import RepeatedKFold
-
-   # Default: 5-fold KFold
-   cf = Crossfitting(
-       model.predict,
-       data=X_background,
-       explainer_class=OTExplainer,
-       cv=5,
-       nsamples=50,
-       random_state=42,
-   )
-   results = cf()          # cross-fit on X_background
-   ci = cf.conf_int(alpha=0.05)
-   cf.summary()
-
-   # RepeatedKFold for lower-variance estimates
-   cf = Crossfitting(
-       model.predict, X_background,
-       explainer_class=OTExplainer,
-       cv=RepeatedKFold(n_splits=5, n_repeats=3, random_state=0),
-       nsamples=50,
-   )
-   results = cf()
+:class:`~fdfi.explainers.CrossFitExplainer` fits the model, the
+transformation and the resampling pool on the training rows of each fold and
+explains the held-out rows; see :ref:`the cross-fitting section
+<cross-fitting>` of :doc:`statistical_inference`. This takes K times as long
+as a single explainer (K flow trainings for ``FlowExplainer``, unless a flow
+trained on an auxiliary sample is passed as ``flow_model``). With
+``OTExplainer`` and ``EOTExplainer``, every fold needs more training rows than
+features, preferably several times as many, since the whitening is fitted on
+the training rows only; otherwise a warning says that the scores are not
+meaningful.
 
 Hyperparameter Guidelines
 -------------------------
@@ -316,7 +278,7 @@ sampling_method
 How to generate counterfactual feature values:
 
 - ``"resample"``: Sample from background data (default, preserves marginal)
-- ``"permutation"``: Permute within test set (no new values)
+- ``"permutation"``: Permute within test set (no new values; at least 2 rows)
 - ``"normal"``: Sample from standard normal (strong Gaussian assumption)
 
 epsilon (EOTExplainer)
@@ -340,19 +302,19 @@ Transport target distribution:
 Statistical Inference: One-sided Tests and FDR
 ----------------------------------------------
 
-All working explainers support :meth:`~fdfi.explainers.Explainer.conf_int`
+All working explainers support :meth:`~fdfi.results.ExplanationResults.conf_int`
 with optional one-sided tests and multiple-testing correction.  Key options:
 
 .. code-block:: python
 
    # Two-sided test (default)
-   ci = explainer.conf_int(alpha=0.05)
+   ci = results.conf_int(alpha=0.05)
 
    # One-sided (only care about positive importance)
-   ci = explainer.conf_int(alpha=0.05, alternative="greater")
+   ci = results.conf_int(alpha=0.05, alternative="greater")
 
    # With Benjamini-Hochberg FDR correction
-   ci = explainer.conf_int(alpha=0.05, alternative="greater", multitest_method="fdr_bh")
+   ci = results.conf_int(alpha=0.05, alternative="greater", multitest_method="fdr_bh")
 
 For full guidance see :doc:`statistical_inference`.
 
@@ -364,10 +326,10 @@ All explainers support post-hoc confidence intervals:
 .. code-block:: python
 
    results = explainer(X_test)
-   ci = explainer.conf_int(
+   ci = results.conf_int(
        alpha=0.05,
        alternative="two-sided",     # or "greater", "less"
-       margin=0.0,                  # Practical significance threshold
+       margin_fraction=0.01,        # H0: phi <= 1% of the total importance
    )
 
    print("Significant features:", np.where(ci.get_reject_null())[0])

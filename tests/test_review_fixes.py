@@ -3,9 +3,8 @@
 import numpy as np
 import pytest
 
-from fdfi.explainers import Crossfitting, EOTExplainer, OTExplainer
-from fdfi.explainers.base import Explainer
-from fdfi.results import ConfIntResults
+from fdfi.explainers import EOTExplainer, OTExplainer
+from fdfi.inference import _gap_margin
 
 
 def _linear_data(n=120, d=4, seed=0):
@@ -24,12 +23,15 @@ def test_results_do_not_share_arrays_with_explainer():
     X, y = _linear_data()
     explainer = OTExplainer(_model, X, nsamples=5, random_state=0)
     results = explainer(X, y=y)
-    before = explainer.conf_int(target="X").get_score().copy()
+    before = results.conf_int(target="X").get_score().copy()
     with pytest.raises(ValueError):
         results.get_phi_X()[0] = 999.0
+    with pytest.raises(ValueError):
+        results.get_ueifs_X()[0, 0] = 999.0
+    explainer(X[:20], y=y[:20])  # a later call does not change these results
     np.array(results.get_phi_X())[0] = 999.0  # a writable copy is independent
-    np.testing.assert_array_equal(explainer.conf_int(target="X").get_score(), before)
-    ci = explainer.conf_int(target="X")
+    np.testing.assert_array_equal(results.conf_int(target="X").get_score(), before)
+    ci = results.conf_int(target="X")
     with pytest.raises(ValueError):
         ci.get_score()[0] = 999.0
 
@@ -50,17 +52,17 @@ def test_single_observation_has_no_standard_error():
     results = explainer(X[:1], y=y[:1])
     assert np.all(np.isnan(results.get_se_X()))
     with pytest.raises(ValueError, match="at least two"):
-        explainer.conf_int()
+        results.conf_int()
 
 
 def test_gap_margin_ignores_nan_scores():
-    margin = Explainer._gap_margin(np.array([np.nan, 0.001, 0.002, 1.0]))
+    margin = _gap_margin(np.array([np.nan, 0.001, 0.002, 1.0]))
     assert margin == pytest.approx(0.002)
 
 
 def test_ot_rejects_unknown_method_at_construction():
     X, _ = _linear_data()
-    with pytest.raises(ValueError, match="method"):
+    with pytest.raises(TypeError, match="method was removed"):
         OTExplainer(_model, X, method="loco")
 
 
@@ -80,25 +82,3 @@ def test_confidence_interval_plot_rejects_dict():
         confidence_interval_plot({"score": np.zeros(2)})
 
 
-def test_crossfit_group_se_matches_feature_se():
-    X, y = _linear_data(n=200)
-    cf = Crossfitting(_model, X, explainer_class=OTExplainer, cv=2, y=y,
-                      nsamples=5, random_state=0)
-    cf()
-    fixed = dict(var_floor_method="fixed", var_floor_c=0, margin_method="fixed",
-                 margin=0, threshold_null=False)
-    groups = {f"g{j}": [j] for j in range(X.shape[1])}
-    ci_groups = cf.conf_int(target="X", groups=groups, **fixed)
-    feature_se = cf.ueifs_X.std(axis=0, ddof=1) / np.sqrt(len(X) / 2)
-    np.testing.assert_allclose(ci_groups.get_se(), feature_se)
-
-
-def test_crossfit_groups_unavailable_after_new_data():
-    X, y = _linear_data(n=200)
-    cf = Crossfitting(_model, X, explainer_class=OTExplainer, cv=2, y=y,
-                      nsamples=5, random_state=0)
-    cf()
-    cf(X[:50], y=y[:50])
-    assert isinstance(cf.conf_int(target="X"), ConfIntResults)
-    with pytest.raises(ValueError, match="not available"):
-        cf.conf_int(target="X", groups={"a": [0, 1]})

@@ -3,7 +3,7 @@ Interpreting Results
 
 After calling an explainer, FDFI returns two kinds of objects: the
 ``ExplanationResults`` from ``explainer(X_test)`` and the ``ConfIntResults``
-from ``explainer.conf_int()``. This page explains what every getter
+from ``results.conf_int()``. This page explains what every getter
 means and when to prefer X-space versus Z-space attribution.
 
 .. contents:: On this page
@@ -33,7 +33,7 @@ Calling any working explainer returns an object with the following getters:
      - ``(d,)``
      - Standard error of ``phi_X`` (across test samples).  Use this for error
        bars in :func:`~fdfi.plots.summary_bar` and confidence intervals in
-       :meth:`~fdfi.explainers.Explainer.conf_int`.
+       :meth:`~fdfi.results.ExplanationResults.conf_int`.
    * - ``get_std_X()``
      - ``(d,)``
      - Standard deviation of per-sample UEIFs in X-space (``se_X * sqrt(n)``).
@@ -49,20 +49,35 @@ Calling any working explainer returns an object with the following getters:
    * - ``get_std_Z()``
      - ``(d,)``
      - Standard deviation of per-sample UEIFs in Z-space.
+   * - ``get_ueifs_X()``
+     - ``(n_test, d)``
+     - Per-sample UEIFs (observation-level pseudo outcomes) in X-space; their
+       column means are ``phi_X``.
+   * - ``get_ueifs_Z()``
+     - ``(n_test, d)``
+     - Per-sample UEIFs in Z-space.
+
+The object also provides the inference method ``conf_int()``, computed from
+the values it holds. Calling the explainer again returns a new object and
+leaves this one unchanged, and ``conf_int()`` can be called repeatedly with
+different settings.
+
+Every explainer computes both averagings of the counterfactual losses over
+the replacement draws, from the same draws. The getters, ``summary_frame()``
+and ``conf_int()`` return or test CPI by default and SCPI with
+``averaging="scpi"``, e.g. ``results.get_phi_X(averaging="scpi")``.
 
 Per-Sample UEIFs
 ~~~~~~~~~~~~~~~~
 
-After calling ``explainer(X_test)`` the explainer also stores per-sample
-attributions as instance attributes:
-
-* ``explainer.ueifs_X``  — shape ``(n_test, d)``
-* ``explainer.ueifs_Z``  — shape ``(n_test, d)``
+``results.get_ueifs_X()`` and ``results.get_ueifs_Z()`` return the per-sample
+attributions, each of shape ``(n_test, d)``. They belong to the results of one
+call; the explainer does not keep them.
 
 These are used by :func:`~fdfi.plots.summary_plot` (beeswarm),
 :func:`~fdfi.plots.waterfall_plot`, :func:`~fdfi.plots.force_plot`,
 :func:`~fdfi.plots.dependence_plot`, and
-:meth:`~fdfi.explainers.Explainer.conf_int` with ``groups=``.
+:meth:`~fdfi.results.ExplanationResults.conf_int` with ``groups=``.
 
 .. code-block:: python
 
@@ -73,7 +88,7 @@ These are used by :func:`~fdfi.plots.summary_plot` (beeswarm),
    summary_bar(results.get_phi_X(), results.get_se_X(), feature_names=feature_names)
 
    # Per-sample beeswarm
-   summary_plot(explainer.ueifs_X, features=X_test, feature_names=feature_names)
+   summary_plot(results.get_ueifs_X(), features=X_test, feature_names=feature_names)
 
 X-space vs. Z-space
 ~~~~~~~~~~~~~~~~~~~~
@@ -99,9 +114,9 @@ Both spaces answer different questions:
 ----
 
 The ``conf_int()`` Object
-------------------------
+--------------------------
 
-:meth:`~fdfi.explainers.Explainer.conf_int` returns a ``ConfIntResults`` with the
+:meth:`~fdfi.results.ExplanationResults.conf_int` returns a ``ConfIntResults`` with the
 following getters (arrays have length ``d`` for feature-level output, or length
 ``G`` for group-level output):
 
@@ -135,6 +150,9 @@ following getters (arrays have length ``d`` for feature-level output, or length
      - ``ndarray (d,)``
      - Upper confidence-interval bound.  ``+inf`` when
        ``alternative='greater'``.
+   * - ``get_ci()``
+     - ``(ndarray, ndarray)``
+     - Both bounds as ``(lower, upper)``.
    * - ``get_reject_null()``
      - ``ndarray[bool] (d,)``
      - ``True`` where the null hypothesis is rejected at significance level
@@ -147,24 +165,70 @@ following getters (arrays have length ``d`` for feature-level output, or length
      - ``ndarray (d,)``
      - Multiple-testing-adjusted p-value.  Returns None unless
        ``multitest_method`` was specified (e.g. ``'fdr_bh'``).
-   * - ``get_margin()``
-     - ``float``
-     - The null-hypothesis threshold used.  ``0.0`` by default (test against
-       zero importance).
-   * - ``get_margin_method()``
+
+``ci.names`` lists the feature labels (indices for unnamed arrays), latent
+coordinates or group names. ``ci.significant()`` lists the significant units.
+Use ``ci.summary_frame()`` for a pandas table and ``ci.summary()`` for a
+formatted report. See :doc:`named_inputs` for an example.
+
+The settings with a single value are in the dictionary ``ci.settings``:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 18 60
+
+   * - Key
+     - Type
+     - Description
+   * - ``"explainer"``
      - ``str``
-     - How the margin was selected: ``'fixed'``, ``'gap'``, or ``'mixture'``.
-   * - ``get_alternative()``
+     - Class name of the explainer; None for ``from_contributions()``.
+   * - ``"averaging"``
+     - ``str``
+     - ``'cpi'`` or ``'scpi'``; None for ``from_contributions()``.
+   * - ``"target"``
+     - ``str``
+     - ``'X'`` or ``'Z'``.
+   * - ``"alpha"``
+     - ``float``
+     - Significance level.
+   * - ``"alternative"``
      - ``str``
      - ``'two-sided'``, ``'greater'``, or ``'less'``.
-   * - ``get_groups()``
-     - ``list[str]``
-     - Group names.  Returns None unless ``groups=`` was passed to
-       ``conf_int()``.
+   * - ``"multitest_method"``
+     - ``str``
+     - Multiple-testing correction, or None.
+   * - ``"margin"``
+     - ``float``
+     - The margin ``m`` of ``H0: phi <= m`` (see :doc:`statistical_inference`).
+   * - ``"margin_method"``
+     - ``str``
+     - The rule that set the margin: ``'relative'``, ``'fixed'``, ``'gap'``,
+       or ``'mixture'``.
+   * - ``"margin_quantile"``
+     - ``float``
+     - Quantile of the ``'mixture'`` margin rule.
+   * - ``"margin_fraction"``
+     - ``float`` or ``None``
+     - Fraction of the total importance of the ``'relative'`` margin.
+   * - ``"var_floor_method"``
+     - ``str``
+     - Variance floor of the standard errors: ``'none'``, ``'mixture'`` or
+       ``'fixed'``.
+   * - ``"var_floor_c"``
+     - ``float``
+     - Constant of the ``'fixed'`` variance floor.
+   * - ``"var_floor_quantile"``
+     - ``float``
+     - Quantile of the ``'mixture'`` variance floor.
+   * - ``"threshold_null"``
+     - ``bool``
+     - Whether features with a negative mean count as 0 in group sums; None
+       without ``groups``.
 
 .. code-block:: python
 
-   ci = explainer.conf_int(alpha=0.05, alternative="greater")
+   ci = results.conf_int(alpha=0.05, alternative="greater")
    lower, upper = ci.get_ci()
 
    import numpy as np
